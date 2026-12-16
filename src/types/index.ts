@@ -121,6 +121,8 @@ export interface RoundStudent {
   panelNumber?: string;
   /** Secret for this candidate's attendance link. Not sent to SPRs. */
   scanToken?: string;
+  /** The connection a scan was refused from, because it is not one of the round's `allowedNetworks`. */
+  blockedNetwork?: string;
 }
 
 export interface SPR {

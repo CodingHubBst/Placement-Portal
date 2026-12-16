@@ -55,7 +55,7 @@ export const TABLES = {
     table: 'round_students',
     key: ['roundId', 'sapId'],
     fields: values(`roundId studentId sapId studentName email phone branch shortlistStatus attendanceStatus
-      attendanceTime markedBy panelNumber scanToken`),
+      attendanceTime markedBy panelNumber scanToken blockedNetwork`),
   },
   sprs: {
     table: 'sprs',

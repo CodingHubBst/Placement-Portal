@@ -15,6 +15,8 @@ interface Scan {
   needsLocation: boolean;
   /** This round only accepts scans from the venue Wi-Fi, and the phone is not on it. */
   wrongNetwork: boolean;
+  /** The connection the server sees this phone on. */
+  network: string | null;
 }
 
 /** Opened from a student's private link, without signing in. The server checks both the link and the QR code. */
@@ -33,7 +35,8 @@ export const CandidateMobileScanView: React.FC<{ token: string }> = ({ token }) 
     const load = async () => {
       try {
         const found = await post<Scan>('/api/scan', { token });
-        if (active) setScan(found);
+        // A check that started before the scan was saved must not undo it.
+        if (active) setScan((prev) => (prev?.present ? prev : found));
       } catch (error) {
         if (!active) return;
         setLinkError(errorText(error));
@@ -65,13 +68,17 @@ export const CandidateMobileScanView: React.FC<{ token: string }> = ({ token }) 
     if (needsLocation) void locate();
   }, [needsLocation, locate]);
 
-  // After changing Wi-Fi in the phone's settings, coming back to this page checks again.
+  // Notices by itself when the phone changes Wi-Fi, or when the SPR allows its network.
   const wrongNetwork = scan?.wrongNetwork === true && !scan.present;
   useEffect(() => {
     if (!wrongNetwork) return;
     const recheck = () => !document.hidden && setNetworkChecks((n) => n + 1);
+    const timer = setInterval(recheck, 4000);
     document.addEventListener('visibilitychange', recheck);
-    return () => document.removeEventListener('visibilitychange', recheck);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', recheck);
+    };
   }, [wrongNetwork]);
 
   /** Returns true once the server has recorded the attendance. */
@@ -210,9 +217,9 @@ export const CandidateMobileScanView: React.FC<{ token: string }> = ({ token }) 
             </div>
 
             {wrongNetwork && (
-              <div role="alert" className="text-xs font-medium text-rose-700">
-                Connect your phone to the venue Wi-Fi, and turn off mobile data and VPN.
-                <button onClick={() => setNetworkChecks((n) => n + 1)} className="block mt-1 font-bold underline cursor-pointer">I am connected, check again</button>
+              <div role="alert" className="text-xs font-medium text-rose-700 space-y-1">
+                <p>Your phone is not on the venue network{scan.network && ` (it is on ${scan.network})`}. Connect to the venue Wi-Fi, and turn off mobile data, VPN and iCloud Private Relay.</p>
+                <p>Already connected? Scan the QR code anyway, then ask the SPR or officer to allow your phone.</p>
               </div>
             )}
 

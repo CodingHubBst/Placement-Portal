@@ -174,10 +174,12 @@ const invites = await (async () => {
   const response = await call(accountsApi, '/api/accounts', officer, { action: 'inviteMissingStudents' });
   return ((await response.json()) as { invites: { login: string; token: string }[] }).invites;
 })();
+let student = '';
+let spr = '';
 const inviteFor = (login: string) => invites.find((i) => i.login === login)!.token;
 
 test('a student sees only their own rounds and cannot change anything', async () => {
-  const student = await activate(inviteFor('59001235'));
+  student = await activate(inviteFor('59001235'));
   const { data } = await load(student, 'STUDENT');
   assert.ok(data.roundStudents.length > 0 && data.roundStudents.every((r) => r.sapId === '59001235'));
   assert.ok(data.rounds.length > 0 && data.rounds.every((r) => r.qrToken === undefined));
@@ -198,7 +200,7 @@ test('a student sees only their own rounds and cannot change anything', async ()
 });
 
 test('an SPR can follow every round, but sees and marks candidates only where they are on duty', async () => {
-  const spr = await activate(inviteFor('59002003'));
+  spr = await activate(inviteFor('59002003'));
   const all = (await load()).data;
   const { data } = await load(spr, 'SPR');
   const mine = new Set(all.dutyAssignments.filter((d) => d.sprId === 'spr-3').map((d) => d.roundId));
@@ -242,7 +244,7 @@ test('attendance links need the right QR code and count once', async () => {
     roundStudents: { insert: [{ roundId: id, studentId: 'x', sapId: 'x', studentName: 'X', shortlistStatus: 'SHORTLISTED', attendanceStatus: 'PENDING', scanToken: token }] },
   } }]);
   const submit = (body: object) => call(scanApi, '/api/scan', '', body);
-  assert.deepEqual(Object.keys((await (await submit({ token })).json()) as object).sort(), ['companyName', 'needsLocation', 'present', 'roundName', 'sapId', 'studentName', 'wrongNetwork']);
+  assert.deepEqual(Object.keys((await (await submit({ token })).json()) as object).sort(), ['companyName', 'needsLocation', 'network', 'present', 'roundName', 'sapId', 'studentName', 'wrongNetwork']);
   for (const body of [{ token: 'x' }, { token: null }, { token: { a: 1 } }, { token, qr: 'wrong-code' }, { token, qr: '' }, { token, qr: null }]) {
     assert.equal((await submit(body)).status, 400, JSON.stringify(body));
   }
@@ -293,7 +295,7 @@ test('with the Wi-Fi check on, only phones on an allowed network count', async (
   const token = (n: number) => `wifi-private-link-${stamp}-${n}`;
   await post([{ type: 'changes', tables: {
     rounds: { insert: [{ ...base.rounds[0], id, qrToken: 'wifi-qr', attendedCount: 0, geoFenceEnabled: false }] },
-    roundStudents: { insert: [1, 2].map((n) => ({ roundId: id, studentId: `${n}`, sapId: `${n}`, studentName: 'X', shortlistStatus: 'SHORTLISTED', attendanceStatus: 'PENDING', scanToken: token(n) })) },
+    roundStudents: { insert: [1, 2, 3].map((n) => ({ roundId: id, studentId: `${n}`, sapId: `${n}`, studentName: 'X', shortlistStatus: 'SHORTLISTED', attendanceStatus: 'PENDING', scanToken: token(n) })) },
   } }]);
   const from = (ip: string | null, path: string, body: object, cookie = '') =>
     new Request(`http://localhost${path}`, { method: 'POST', headers: { cookie, ...(ip && { 'x-real-ip': ip }) }, body: JSON.stringify(body) });
@@ -313,6 +315,22 @@ test('with the Wi-Fi check on, only phones on an allowed network count', async (
   assert.equal((await submit(1, '::ffff:103.5.5.5')).status, 200);
   assert.equal((await submit(2, '2401:4900:1:2:bbbb:0:0:9')).status, 200);
   assert.equal((await load()).data.roundStudents.find((r) => r.roundId === id)!.markedBy, 'QR scan, on venue Wi-Fi');
+
+  // A refused scan is listed, and the officer can allow the connection it came from.
+  const allowFor = (sapId: unknown, cookie = officer, role = 'PLACEMENT_OFFICER') =>
+    POST(from('198.51.100.1', '/api/state', { role, operations: [{ type: 'allowNetwork', roundId: id, sapId }] }, cookie));
+  const blocked = async () => (await load()).data.roundStudents.find((r) => r.roundId === id && r.sapId === '3')!.blockedNetwork;
+  assert.equal((await allowFor('3')).status, 400);
+  assert.equal((await scanApi.POST(from('49.2.2.2', '/api/scan', { token: token(3), qr: 'wrong' }))).status, 400);
+  assert.equal(await blocked(), undefined);
+  assert.equal((await submit(3, '49.2.2.2')).status, 400);
+  assert.equal(await blocked(), '49.2.2.2');
+  assert.equal((await allowFor('3', spr, 'SPR')).status, 400); // not on duty there
+  assert.equal((await allowFor('3', student, 'STUDENT')).status, 400);
+  assert.equal((await allowFor({})).status, 400);
+  assert.equal((await allowFor('3')).status, 200);
+  assert.ok(!(await load()).data.rounds.find((r) => r.id === id)!.allowedNetworks!.includes('198.51.100.1'));
+  assert.equal((await submit(3, '49.2.2.2')).status, 200);
   await post([{ type: 'changes', tables: { rounds: { delete: [[id]] } } }]);
 });
 

@@ -34,7 +34,7 @@ function visibleTo(sql: Sql, role: Role, sapId: string | null): Partial<Record<T
       where: sql`id in (select round_id from round_students where sap_id = ${sapId})`,
       hide: ['qrToken', 'assignedSprIds', 'venueLocations', 'allowedNetworks'],
     },
-    roundStudents: { where: sql`sap_id = ${sapId}`, hide: ['markedBy'] },
+    roundStudents: { where: sql`sap_id = ${sapId}`, hide: ['markedBy', 'blockedNetwork'] },
   };
 }
 
@@ -124,7 +124,7 @@ export type Operation =
   | { type: 'changes'; tables: Partial<Record<TableName, TableChange>> }
   | { type: 'attendance'; record: Row }
   | { type: 'venueLocation'; roundId: string; venue: string; latitude: number; longitude: number }
-  | { type: 'allowNetwork'; roundId: string };
+  | { type: 'allowNetwork'; roundId: string; sapId?: string };
 
 async function writeLog(sql: Sql, user: Pick<User, 'name'>, role: Role, action: string, details: string) {
   await insertRows(sql, 'auditLogs', [{
@@ -214,16 +214,26 @@ async function setVenueLocation(sql: Sql, op: Operation & { type: 'venueLocation
   await writeLog(sql, user, role, 'VENUE_LOCATION_SET', `Set the location of ${op.venue} for ${round.company_name} ${round.name}.`);
 }
 
-/** Accepts scans from the connection this request came from, so it has to be sent over the venue's Wi-Fi. */
-async function allowNetwork(sql: Sql, roundId: unknown, network: string | null, user: User, role: Role) {
+/**
+ * Accepts scans from the connection this request came from, so it has to be sent over the venue's Wi-Fi.
+ * With a SAP ID: from the connection that candidate's scan was refused on.
+ */
+async function allowNetwork(sql: Sql, op: Operation & { type: 'allowNetwork' }, ownNetwork: string | null, user: User, role: Role) {
+  const { roundId, sapId } = op;
   if (typeof roundId !== 'string') throw new BadRequest('A round is required');
-  if (!network) throw new BadRequest('Could not tell which network you are on');
   if (role === 'SPR') await requireDuty(sql, roundId, user);
+  let network = ownNetwork;
+  if (sapId !== undefined) {
+    if (typeof sapId !== 'string') throw new BadRequest('Invalid SAP ID');
+    const [student] = await sql`select blocked_network from round_students where round_id = ${roundId} and sap_id = ${sapId}`;
+    network = student?.blocked_network ?? null;
+  }
+  if (!network) throw new BadRequest('Could not tell which network to allow');
   const [round] = await sql`
     update rounds set allowed_networks = (coalesce(allowed_networks, '[]'::jsonb) - ${network}::text) || ${sql.json([network])}
     where id = ${roundId} returning company_name, name`;
   if (!round) throw new BadRequest('This round no longer exists');
-  await writeLog(sql, user, role, 'NETWORK_ALLOWED', `Allowed network ${network} for ${round.company_name} ${round.name}.`);
+  await writeLog(sql, user, role, 'NETWORK_ALLOWED', `Allowed network ${network} for ${round.company_name} ${round.name}${sapId ? `, used by ${sapId}` : ''}.`);
 }
 
 async function applyAttendance(sql: Sql, record: Row, user: User, role: Role) {
@@ -262,7 +272,7 @@ export async function applyOperations(operations: Operation[], user: User, role:
       } else if (op?.type === 'venueLocation' && role === 'SPR') {
         await setVenueLocation(tx, op, user, role);
       } else if (op?.type === 'allowNetwork' && role !== 'STUDENT') {
-        await allowNetwork(tx, op.roundId, network, user, role);
+        await allowNetwork(tx, op, network, user, role);
       } else {
         throw new BadRequest('This action is not allowed');
       }
@@ -326,6 +336,7 @@ const scanView = (row: postgres.Row, network: string | null) => ({
   companyName: row.company_name,
   roundName: row.round_name,
   wrongNetwork: isWrongNetwork(row, network),
+  network,
   needsLocation: fencedVenues(row).length > 0,
   present: ['PRESENT', 'MANUALLY_MARKED'].includes(row.attendance_status),
 });
@@ -336,21 +347,35 @@ export async function readScan(token: unknown, network: string | null) {
 
 /** The private link says who the student is; the venue QR code shows they are in the room. */
 export async function submitScan(token: unknown, qr: unknown, network: string | null, location?: unknown) {
-  return db().begin(async (tx) => {
+  const result = await db().begin(async (tx) => {
     const row = await findScan(tx, token);
     if (typeof qr !== 'string' || qr !== row.qr_token) {
       throw new BadRequest('That is not the QR code for this round');
     }
     const view = scanView(row, network);
-    if (view.wrongNetwork && !view.present) {
-      throw new BadRequest('Connect your phone to the venue Wi-Fi, turn off mobile data and VPN, and scan again');
+    if (view.present) return view;
+
+    // Location first, so only people who are at the venue show up as refused.
+    const method = checkLocation(row, location);
+    if (view.wrongNetwork) {
+      const noted = await tx`
+        update round_students set blocked_network = ${network}
+        where round_id = ${row.round_id} and sap_id = ${row.sap_id} and blocked_network is distinct from ${network}
+        returning 1`;
+      if (noted.length > 0) await tx`update portal_meta set version = version + 1 where id = 1`;
+      return null;
     }
-    const method = view.present ? '' : checkLocation(row, location) + (row.allowed_networks?.length > 0 ? ', on venue Wi-Fi' : '');
-    if (await markPresent(tx, row.round_id, row.sap_id, method)) {
+    const note = row.allowed_networks?.length > 0 ? `${method}, on venue Wi-Fi` : method;
+    if (await markPresent(tx, row.round_id, row.sap_id, note)) {
       await writeLog(tx, { name: row.student_name }, 'STUDENT', 'ATTENDANCE_MARKED',
-        `Attendance marked for ${row.student_name} (${row.sap_id}): ${method}.`);
+        `Attendance marked for ${row.student_name} (${row.sap_id}): ${note}.`);
       await tx`update portal_meta set version = version + 1 where id = 1`;
     }
     return { ...view, present: true };
   });
+  // Thrown only now, as an error inside the transaction would undo the note above.
+  if (!result) {
+    throw new BadRequest('Not marked yet: your phone is on a different network. Ask the SPR or officer to allow it, and keep this page open');
+  }
+  return result;
 }

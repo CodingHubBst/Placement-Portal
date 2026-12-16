@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { MapPin, Shuffle, Wifi, X } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
-import type { Round, SPR } from '../types';
+import type { Round, RoundStudent, SPR } from '../types';
 import { isBusy } from '../utils/sprAllocationEngine';
 import { onMobileData, venuePosition } from '../utils/location';
 import { isLocationCheckOn, venuesOf } from '../utils/venues';
@@ -134,10 +134,17 @@ export const VenueLocation: React.FC<{ round: Round; venues?: string[] }> = ({ r
 
 /** Accepts scans only from the venue's Wi-Fi. Set from a device connected to it. */
 export const VenueWifi: React.FC<{ round: Round }> = ({ round }) => {
-  const { allowMyNetwork, removeNetwork, currentRole } = usePortal();
+  const { roundStudents, allowMyNetwork, allowNetworkOf, removeNetwork, currentRole } = usePortal();
   const [status, setStatus] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const networks = round.allowedNetworks ?? [];
+  const refused = new Map<string, RoundStudent[]>();
+  for (const rs of roundStudents) {
+    const network = rs.blockedNetwork;
+    if (rs.roundId !== round.id || !network || networks.includes(network)) continue;
+    if (rs.attendanceStatus === 'PRESENT' || rs.attendanceStatus === 'MANUALLY_MARKED') continue;
+    refused.set(network, [...(refused.get(network) ?? []), rs]);
+  }
 
   const askFirst = () => {
     const isMobileData = onMobileData();
@@ -167,6 +174,22 @@ export const VenueWifi: React.FC<{ round: Round }> = ({ round }) => {
           )}
         </div>
       ))}
+      {networks.length > 0 && refused.size > 0 && (
+        <div role="alert" className="p-3 rounded-xl bg-rose-50 space-y-3 text-xs text-slate-900">
+          <p>These candidates scanned the QR code from another network. If they are here with you, allow it.</p>
+          {[...refused].map(([network, people]) => (
+            <div key={network} className="space-y-1.5">
+              <p><strong>{people.map((rs) => rs.studentName).join(', ')}</strong><br />{network}</p>
+              <button
+                onClick={() => { allowNetworkOf(round.id, people[0].sapId); setStatus('Allowed. Their phone tries again by itself while the QR code is in view.'); }}
+                className="bg-[#0B132B] text-white font-bold px-3 py-2 rounded-xl cursor-pointer"
+              >
+                Allow this network
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {asking ? (
         <div role="group" aria-label="Confirm the venue Wi-Fi" className="p-3 rounded-xl bg-amber-50 space-y-2 text-xs text-slate-900">
           <p>Is this device on the venue Wi-Fi now, with mobile data and VPN off? Only candidates on the same Wi-Fi will be able to mark attendance.</p>

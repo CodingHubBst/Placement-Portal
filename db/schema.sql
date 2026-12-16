@@ -234,3 +234,5 @@ update rounds set venue_locations = jsonb_build_object(venue, jsonb_build_object
   where latitude is not null and longitude is not null and venue_locations is null;
 -- Public addresses of the venue's Wi-Fi. When not empty, scans from any other connection are refused.
 alter table rounds add column if not exists allowed_networks jsonb;
+-- Where a scan was refused from, so the officer or SPR at the venue can allow that connection.
+alter table round_students add column if not exists blocked_network text;

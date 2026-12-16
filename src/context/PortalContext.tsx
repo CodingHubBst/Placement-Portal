@@ -71,6 +71,8 @@ interface PortalContextType {
   setVenueLocation: (roundId: string, venue: string, location: { latitude: number; longitude: number }) => void;
   /** Only accept scans from the Wi-Fi this device is on. The server adds it, as it alone can see the address. */
   allowMyNetwork: (roundId: string) => void;
+  /** Accepts the connection this candidate's scan was refused on. */
+  allowNetworkOf: (roundId: string, sapId: string) => void;
   removeNetwork: (roundId: string, network: string) => void;
   setLocationCheck: (roundId: string, changes: { geoFenceEnabled?: boolean; geoRadius?: number }) => void;
   /** Returns the round's new roster, including each candidate's attendance link secret. */
@@ -447,6 +449,8 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
 
   const allowMyNetwork = (roundId: string) => enqueue({ type: 'allowNetwork', roundId });
 
+  const allowNetworkOf = (roundId: string, sapId: string) => enqueue({ type: 'allowNetwork', roundId, sapId });
+
   const removeNetwork = (roundId: string, network: string) => {
     setRounds((prev) =>
       prev.map((r) => (r.id === roundId ? { ...r, allowedNetworks: r.allowedNetworks?.filter((n) => n !== network) } : r))
@@ -725,6 +729,7 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
         setVenueLocation,
         setLocationCheck,
         allowMyNetwork,
+        allowNetworkOf,
         removeNetwork,
         uploadShortlistForRound,
         markAttendance,

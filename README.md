@@ -44,7 +44,8 @@ own position, so this deters sharing the QR code but cannot stop someone who fak
 Off until an officer or the SPR on duty turns it on from a device connected to the venue's Wi-Fi. Browsers cannot
 read a Wi-Fi name, so the server compares public internet addresses (`server/network.ts`). Everyone on the campus
 network usually shares one, so this shows a phone is on campus, not in which room. If the campus uses several
-addresses, add each one. It can be combined with the location check; then both have to pass.
+addresses, add each one. A refused scan is listed on the round with the candidate's name, where the officer or SPR can
+allow that connection; this also covers hotspots, where the phone sharing the connection often has its own address. It can be combined with the location check; then both have to pass.
 
 ## Accounts
 
