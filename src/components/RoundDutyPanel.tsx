@@ -163,7 +163,7 @@ export const VenueWifi: React.FC<{ round: Round }> = ({ round }) => {
       <div className="flex items-center gap-2 font-extrabold text-slate-900"><Wifi className="w-4 h-4" /> Wi-Fi check: {networks.length > 0 ? 'on' : 'off'}</div>
       <p className="text-xs text-slate-600">
         {networks.length > 0
-          ? 'Candidates must be connected to this Wi-Fi to mark attendance.'
+          ? 'Candidates must be on one of these networks to mark attendance. Each covers a range, as providers keep changing the exact address.'
           : 'Connect this device to the venue Wi-Fi, then set it here. Candidates will then need to be on the same Wi-Fi.'}
       </p>
       {networks.map((network) => (

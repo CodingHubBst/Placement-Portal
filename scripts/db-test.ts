@@ -306,10 +306,14 @@ test('with the Wi-Fi check on, only phones on an allowed network count', async (
   assert.equal(await wrong('49.1.1.1'), false);
   assert.equal((await allow(null)).status, 400);
   assert.deepEqual((await Promise.all(['103.5.5.5', '103.5.5.5', '2401:4900:1:2:aaaa::1'].map(allow))).map((r) => r.status), [200, 200, 200]);
-  assert.deepEqual([...(await load()).data.rounds.find((r) => r.id === id)!.allowedNetworks!].sort(), ['103.5.5.5', '2401:4900:1:2::/64']);
+  assert.deepEqual([...(await load()).data.rounds.find((r) => r.id === id)!.allowedNetworks!].sort(), ['103.5.0.0 to 103.5.15.255', '2401:4900:1:2::/64']);
 
   assert.equal(await wrong('49.1.1.1'), true);
   assert.equal(await wrong('103.5.5.5'), false);
+  // Providers move a connection between nearby addresses.
+  assert.equal(await wrong('103.5.5.99'), false);
+  assert.equal(await wrong('103.5.15.1'), false);
+  assert.equal(await wrong('103.5.16.1'), true);
   for (const ip of ['49.1.1.1', '2401:4900:1:3::1', 'nonsense', null]) assert.equal((await submit(1, ip)).status, 400, `${ip}`);
   assert.equal((await submit(1, '49.1.1.1', { network: '103.5.5.5' })).status, 400);
   assert.equal((await submit(1, '::ffff:103.5.5.5')).status, 200);
@@ -324,12 +328,12 @@ test('with the Wi-Fi check on, only phones on an allowed network count', async (
   assert.equal((await scanApi.POST(from('49.2.2.2', '/api/scan', { token: token(3), qr: 'wrong' }))).status, 400);
   assert.equal(await blocked(), undefined);
   assert.equal((await submit(3, '49.2.2.2')).status, 400);
-  assert.equal(await blocked(), '49.2.2.2');
+  assert.equal(await blocked(), '49.2.0.0 to 49.2.15.255');
   assert.equal((await allowFor('3', spr, 'SPR')).status, 400); // not on duty there
   assert.equal((await allowFor('3', student, 'STUDENT')).status, 400);
   assert.equal((await allowFor({})).status, 400);
   assert.equal((await allowFor('3')).status, 200);
-  assert.ok(!(await load()).data.rounds.find((r) => r.id === id)!.allowedNetworks!.includes('198.51.100.1'));
+  assert.ok(!(await load()).data.rounds.find((r) => r.id === id)!.allowedNetworks!.some((n) => n.startsWith('198.')));
   assert.equal((await submit(3, '49.2.2.2')).status, 200);
   await post([{ type: 'changes', tables: { rounds: { delete: [[id]] } } }]);
 });
