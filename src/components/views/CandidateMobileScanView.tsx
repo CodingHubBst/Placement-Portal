@@ -3,6 +3,7 @@ import { Check, Camera, X } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import jsQR from 'jsqr';
 import { errorText, post, RejectedError } from '../../lib/api';
+import { currentPosition, type Position } from '../../utils/location';
 
 interface Scan {
   studentName: string;
@@ -10,6 +11,8 @@ interface Scan {
   companyName: string;
   roundName: string;
   present: boolean;
+  /** This round only accepts scans made near the venue. */
+  needsLocation: boolean;
 }
 
 /** Opened from a student's private link, without signing in. The server checks both the link and the QR code. */
@@ -18,6 +21,7 @@ export const CandidateMobileScanView: React.FC<{ token: string }> = ({ token }) 
   const [linkError, setLinkError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [cameraStatus, setCameraStatus] = useState<'STARTING' | 'ACTIVE' | 'ERROR'>('STARTING');
+  const [locationError, setLocationError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -40,12 +44,38 @@ export const CandidateMobileScanView: React.FC<{ token: string }> = ({ token }) 
     };
   }, [token]);
 
+  const needsLocation = scan?.needsLocation === true && !scan.present;
+
+  const locate = useCallback(async (): Promise<Position | null> => {
+    try {
+      const position = await currentPosition();
+      setLocationError(null);
+      return position;
+    } catch (error) {
+      setLocationError((error as Error).message);
+      return null;
+    }
+  }, []);
+
+  // Ask early, so the permission question does not appear in the middle of scanning.
+  useEffect(() => {
+    if (needsLocation) void locate();
+  }, [needsLocation, locate]);
+
   /** Returns true once the server has recorded the attendance. */
   const submit = useCallback(
     async (qr: string) => {
       setNotice('Saving attendance…');
       try {
-        setScan(await post<Scan>('/api/scan', { token, qr }));
+        let location: Position | null = null;
+        if (needsLocation) {
+          location = await locate();
+          if (!location) {
+            setNotice(null);
+            return false;
+          }
+        }
+        setScan(await post<Scan>('/api/scan', { token, qr, location }));
         confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
         return true;
       } catch (error) {
@@ -53,7 +83,7 @@ export const CandidateMobileScanView: React.FC<{ token: string }> = ({ token }) 
         return false;
       }
     },
-    [token]
+    [token, needsLocation, locate]
   );
 
   const isPresent = scan?.present ?? false;
@@ -166,6 +196,13 @@ export const CandidateMobileScanView: React.FC<{ token: string }> = ({ token }) 
                 </div>
               )}
             </div>
+
+            {needsLocation && (
+              <div className={`text-xs font-medium ${locationError ? 'text-rose-700' : 'text-slate-600'}`}>
+                {locationError ?? 'Your location is checked once, to confirm you are at the venue.'}
+                {locationError && <button onClick={() => void locate()} className="block mt-1 font-bold underline cursor-pointer">Try again</button>}
+              </div>
+            )}
 
             <p role="status" className="text-xs font-medium text-slate-600 text-left">
               {notice ?? (cameraStatus === 'ACTIVE' ? 'Looking for the QR code…' : cameraStatus === 'ERROR' ? 'The camera is not available. You can also ask the SPR on duty to mark you present.' : 'Starting camera…')}

@@ -1,11 +1,20 @@
 import React, { useState } from 'react';
 import { usePortal } from '../../context/PortalContext';
-import { CheckCircle2, Calendar, MapPin } from 'lucide-react';
+import { Calendar, MapPin } from 'lucide-react';
+import { today } from '../../utils/sprAllocationEngine';
+import { LiveBadge, RoundBlocks } from '../RoundBlocks';
+import { VenueLocation } from '../RoundDutyPanel';
 
 export const SPRPortalView: React.FC = () => {
   const { user, sprs, sprCycle, dutyAssignments, markAttendance, rounds } = usePortal();
+  const me = sprs.find((s) => s.sapId === user.sapId);
+  const myDuties = dutyAssignments
+    .filter((d) => d.sprId === me?.id)
+    .sort((a, b) => `${b.date} ${b.timeWindow}`.localeCompare(`${a.date} ${a.timeWindow}`));
+  const myRounds = rounds.filter((r) => myDuties.some((d) => d.roundId === r.id));
   const [candidateSapInput, setCandidateSapInput] = useState('');
-  const [selectedRoundId, setSelectedRoundId] = useState(rounds[0]?.id || '');
+  const [chosenRoundId, setSelectedRoundId] = useState('');
+  const selectedRoundId = (myRounds.find((r) => r.id === chosenRoundId) ?? myRounds[0])?.id ?? '';
   const [verifyResult, setVerifyResult] = useState<{ success: boolean; message: string } | null>(null);
 
   const handleVerifyCandidate = (e: React.FormEvent) => {
@@ -27,14 +36,14 @@ export const SPRPortalView: React.FC = () => {
           </div>
           <h2 className="text-3xl font-extrabold tracking-tight">Student Placement Representative</h2>
           <p className="text-sm text-slate-300">
-            Manage your assigned round duties, verify candidate attendance at venues, and maintain coverage health.
+            See your duties, set the venue location and mark candidates present.
           </p>
         </div>
 
         <div className="flex items-center space-x-6 border-t md:border-t-0 md:border-l border-slate-800 pt-4 md:pt-0 md:pl-8 text-center">
           <div>
             <span className="text-[10px] text-slate-400 font-bold uppercase">Total Duties</span>
-            <div className="text-2xl font-extrabold text-white mt-0.5">{sprs[0]?.totalDuties ?? 0}</div>
+            <div className="text-2xl font-extrabold text-white mt-0.5">{me?.totalDuties ?? 0}</div>
           </div>
           <div>
             <span className="text-[10px] text-slate-400 font-bold uppercase">Current Cycle</span>
@@ -45,13 +54,16 @@ export const SPRPortalView: React.FC = () => {
 
       {/* Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Left: Upcoming Duties */}
+        {/* Left: My duties */}
         <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm space-y-4">
-          <h3 className="text-lg font-extrabold text-slate-900">Upcoming Duties</h3>
+          <h3 className="text-lg font-extrabold text-slate-900">My duties</h3>
 
           <div className="space-y-4">
-            {dutyAssignments.length === 0 && <p className="text-xs text-slate-500">You have no duties assigned.</p>}
-            {dutyAssignments.map((duty) => (
+            {myDuties.length === 0 && <p className="text-xs text-slate-500">You have no duties assigned.</p>}
+            {myDuties.map((duty) => {
+              const round = rounds.find((r) => r.id === duty.roundId);
+              const isDone = duty.date < today();
+              return (
               <div key={duty.id} className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
                 <div className="flex items-start justify-between">
                   <div>
@@ -61,12 +73,12 @@ export const SPRPortalView: React.FC = () => {
 
                   <span
                     className={`text-[10px] font-extrabold px-3 py-1 rounded-full border ${
-                      duty.status === 'COMPLETED'
+                      isDone
                         ? 'bg-slate-200 text-slate-700 border-slate-300'
                         : 'bg-amber-50 text-amber-800 border-amber-200'
                     }`}
                   >
-                    {duty.status === 'COMPLETED' ? 'COMPLETED' : 'DUTY ASSIGNED'}
+                    {isDone ? 'Done' : 'On duty'}
                   </span>
                 </div>
 
@@ -81,14 +93,10 @@ export const SPRPortalView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center space-x-3 pt-2">
-                  <span className="text-xs font-extrabold text-amber-900 bg-amber-50 px-3.5 py-2 rounded-xl border border-amber-200 flex items-center space-x-1.5">
-                    <CheckCircle2 className="w-4 h-4 text-amber-600" />
-                    <span>Mandatory Duty (Assigned by System Cycle)</span>
-                  </span>
-                </div>
+                {round && !isDone && <VenueLocation round={round} />}
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
@@ -107,7 +115,7 @@ export const SPRPortalView: React.FC = () => {
                 onChange={(e) => setSelectedRoundId(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs font-bold"
               >
-                {rounds.map((r) => (
+                {myRounds.map((r) => (
                   <option key={r.id} value={r.id}>{r.companyName} - {r.name}</option>
                 ))}
               </select>
@@ -146,6 +154,12 @@ export const SPRPortalView: React.FC = () => {
           )}
         </div>
       </div>
+
+      <div className="flex items-center gap-3">
+        <h3 className="text-xl font-extrabold text-slate-900">All rounds</h3>
+        <LiveBadge />
+      </div>
+      {rounds.length === 0 ? <p className="text-sm text-slate-600">No rounds yet.</p> : <RoundBlocks />}
     </div>
   );
 };

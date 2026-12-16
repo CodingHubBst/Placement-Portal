@@ -45,7 +45,7 @@ export const TABLES = {
     key: ['id'],
     fields: {
       ...values(`id driveId companyId companyName roundNumber name type mode date startTime endTime venue
-        capacity qrToken qrExpiresAt geoFenceEnabled status sprsNeeded totalShortlisted attendedCount absentCount`),
+        capacity qrToken qrExpiresAt geoFenceEnabled latitude longitude geoRadius status sprsNeeded totalShortlisted attendedCount absentCount`),
       assignedSprIds: 'json',
     },
   },
@@ -71,7 +71,7 @@ export const TABLES = {
   dutyAssignments: {
     table: 'duty_assignments',
     key: ['id'],
-    fields: values('id roundId sprId sprName companyName roundName date timeWindow venue role status assignedAt'),
+    fields: values('id roundId sprId sprName companyName roundName date timeWindow venue role status assignedAt cycleId'),
   },
   offers: {
     table: 'offers',

@@ -20,10 +20,11 @@ function visibleTo(sql: Sql, role: Role, sapId: string | null): Partial<Record<T
   if (role === 'SPR') {
     const myRounds = sql`(select round_id from duty_assignments where spr_id in (select id from sprs where sap_id = ${sapId}))`;
     return {
-      sprs: { where: sql`sap_id = ${sapId}` },
+      // Every SPR can follow all rounds and duties live; candidate lists only where they are on duty.
+      sprs: { where: sql`true`, hide: ['email', 'phone', 'studentId'] },
       sprCycles: { where: sql`true` },
-      dutyAssignments: { where: sql`spr_id in (select id from sprs where sap_id = ${sapId})` },
-      rounds: { where: sql`id in ${myRounds}`, hide: ['qrToken'] },
+      dutyAssignments: { where: sql`true` },
+      rounds: { where: sql`true`, hide: ['qrToken'] },
       roundStudents: { where: sql`round_id in ${myRounds}`, hide: ['scanToken', 'email', 'phone'] },
     };
   }
@@ -31,7 +32,7 @@ function visibleTo(sql: Sql, role: Role, sapId: string | null): Partial<Record<T
     // Without qrToken: a student has to be at the venue to scan it.
     rounds: {
       where: sql`id in (select round_id from round_students where sap_id = ${sapId})`,
-      hide: ['qrToken', 'assignedSprIds'],
+      hide: ['qrToken', 'assignedSprIds', 'latitude', 'longitude'],
     },
     roundStudents: { where: sql`sap_id = ${sapId}`, hide: ['markedBy'] },
   };
@@ -121,7 +122,8 @@ export interface TableChange {
 
 export type Operation =
   | { type: 'changes'; tables: Partial<Record<TableName, TableChange>> }
-  | { type: 'attendance'; record: Row };
+  | { type: 'attendance'; record: Row }
+  | { type: 'venueLocation'; roundId: string; latitude: number; longitude: number };
 
 async function writeLog(sql: Sql, user: Pick<User, 'name'>, role: Role, action: string, details: string) {
   await insertRows(sql, 'auditLogs', [{
@@ -182,6 +184,28 @@ async function markPresent(sql: Sql, roundId: string, sapId: string, method: str
   return marked.length > 0;
 }
 
+async function requireDuty(sql: Sql, roundId: string, user: User) {
+  const [duty] = await sql`
+    select 1 from duty_assignments d join sprs s on s.id = d.spr_id
+    where d.round_id = ${roundId} and s.sap_id = ${user.sapId}`;
+  if (!duty) throw new BadRequest('You are not on duty for this round');
+}
+
+const isPoint = (latitude: unknown, longitude: unknown) =>
+  Number.isFinite(latitude) && Number.isFinite(longitude) &&
+  Math.abs(latitude as number) <= 90 && Math.abs(longitude as number) <= 180;
+
+/** The SPR standing at the venue records where it is. */
+async function setVenueLocation(sql: Sql, op: Operation & { type: 'venueLocation' }, user: User, role: Role) {
+  if (typeof op.roundId !== 'string' || !isPoint(op.latitude, op.longitude)) throw new BadRequest('Invalid location');
+  await requireDuty(sql, op.roundId, user);
+  const [round] = await sql`
+    update rounds set latitude = ${op.latitude}, longitude = ${op.longitude}, geo_fence_enabled = true
+    where id = ${op.roundId} returning company_name, name`;
+  if (!round) throw new BadRequest('This round no longer exists');
+  await writeLog(sql, user, role, 'VENUE_LOCATION_SET', `Set the venue location for ${round.company_name} ${round.name}.`);
+}
+
 async function applyAttendance(sql: Sql, record: Row, user: User, role: Role) {
   const { roundId, sapId } = record;
   if (typeof roundId !== 'string' || typeof sapId !== 'string' || !roundId || !sapId) {
@@ -191,10 +215,7 @@ async function applyAttendance(sql: Sql, record: Row, user: User, role: Role) {
   if (!round) throw new BadRequest('This round no longer exists');
 
   if (role === 'SPR') {
-    const [duty] = await sql`
-      select 1 from duty_assignments d join sprs s on s.id = d.spr_id
-      where d.round_id = ${roundId} and s.sap_id = ${user.sapId}`;
-    if (!duty) throw new BadRequest('You are not on duty for this round');
+    await requireDuty(sql, roundId, user);
     const [listed] = await sql`select student_name from round_students where round_id = ${roundId} and sap_id = ${sapId}`;
     if (!listed) throw new BadRequest('This SAP ID is not on the shortlist');
     if (await markPresent(sql, roundId, sapId, `SPR: ${user.name}`)) {
@@ -218,6 +239,8 @@ export async function applyOperations(operations: Operation[], user: User, role:
         await applyChanges(tx, op.tables, user);
       } else if (op?.type === 'attendance' && role !== 'STUDENT' && op.record && typeof op.record === 'object') {
         await applyAttendance(tx, op.record, user, role);
+      } else if (op?.type === 'venueLocation' && role === 'SPR') {
+        await setVenueLocation(tx, op, user, role);
       } else {
         throw new BadRequest('This action is not allowed');
       }
@@ -228,11 +251,39 @@ export async function applyOperations(operations: Operation[], user: User, role:
 async function findScan(sql: Sql, token: unknown) {
   const [row] = typeof token === 'string' && token.length >= 20
     ? await sql`
-        select rs.round_id, rs.sap_id, rs.student_name, rs.attendance_status, r.qr_token, r.company_name, r.name as round_name
+        select rs.round_id, rs.sap_id, rs.student_name, rs.attendance_status, r.qr_token, r.company_name,
+          r.geo_fence_enabled, r.latitude, r.longitude, r.geo_radius, r.name as round_name
         from round_students rs join rounds r on r.id = rs.round_id where rs.scan_token = ${token}`
     : [];
   if (!row) throw new BadRequest('This attendance link is not valid');
   return row;
+}
+
+const DEFAULT_RADIUS_M = 150;
+/** Phones indoors are often off by this much, so allow for it, but no more. */
+const MAX_ACCURACY_ALLOWANCE_M = 100;
+
+const hasFence = (row: postgres.Row) => row.geo_fence_enabled && row.latitude !== null && row.longitude !== null;
+
+export function distanceInMetres(lat1: number, lon1: number, lat2: number, lon2: number) {
+  const rad = Math.PI / 180;
+  const h = Math.sin(((lat2 - lat1) * rad) / 2) ** 2 +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(((lon2 - lon1) * rad) / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/** Throws unless the phone is at the venue. Returns a note for the attendance record. */
+function checkLocation(row: postgres.Row, location: unknown) {
+  if (!hasFence(row)) return 'QR scan';
+  const { latitude, longitude, accuracy } = (location ?? {}) as Record<string, number>;
+  if (!isPoint(latitude, longitude)) throw new BadRequest('Allow location access to mark attendance for this round');
+  const distance = distanceInMetres(row.latitude, row.longitude, latitude, longitude);
+  const allowance = Number.isFinite(accuracy) ? Math.min(Math.max(accuracy, 0), MAX_ACCURACY_ALLOWANCE_M) : 0;
+  if (distance - allowance > (row.geo_radius ?? DEFAULT_RADIUS_M)) {
+    const shown = distance >= 1000 ? `${(distance / 1000).toFixed(1)} km` : `${Math.round(distance)} m`;
+    throw new BadRequest(`You are about ${shown} from the venue. Go to the venue and scan again`);
+  }
+  return `QR scan, ${Math.round(distance)} m from venue`;
 }
 
 const scanView = (row: postgres.Row) => ({
@@ -240,6 +291,7 @@ const scanView = (row: postgres.Row) => ({
   sapId: row.sap_id,
   companyName: row.company_name,
   roundName: row.round_name,
+  needsLocation: Boolean(hasFence(row)),
   present: ['PRESENT', 'MANUALLY_MARKED'].includes(row.attendance_status),
 });
 
@@ -248,15 +300,17 @@ export async function readScan(token: unknown) {
 }
 
 /** The private link says who the student is; the venue QR code shows they are in the room. */
-export async function submitScan(token: unknown, qr: unknown) {
+export async function submitScan(token: unknown, qr: unknown, location?: unknown) {
   return db().begin(async (tx) => {
     const row = await findScan(tx, token);
     if (typeof qr !== 'string' || qr !== row.qr_token) {
       throw new BadRequest('That is not the QR code for this round');
     }
-    if (await markPresent(tx, row.round_id, row.sap_id, 'QR_SCAN')) {
+    const alreadyPresent = scanView(row).present;
+    const method = alreadyPresent ? '' : checkLocation(row, location);
+    if (await markPresent(tx, row.round_id, row.sap_id, method)) {
       await writeLog(tx, { name: row.student_name }, 'STUDENT', 'ATTENDANCE_MARKED',
-        `Attendance marked for ${row.student_name} (${row.sap_id}) via QR scan.`);
+        `Attendance marked for ${row.student_name} (${row.sap_id}): ${method}.`);
       await tx`update portal_meta set version = version + 1 where id = 1`;
     }
     return { ...scanView(row), present: true };

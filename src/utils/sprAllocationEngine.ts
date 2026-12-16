@@ -1,120 +1,78 @@
-import { SPR, SPRCycle, Round } from '../types';
+import type { Round, SPR, SPRCycle, SPRDutyAssignment } from '../types';
 
-export interface AllocationDebugStep {
-  sprId: string;
-  sprName: string;
-  status: 'QUALIFIED' | 'EXCLUDED_USED_IN_CYCLE' | 'EXCLUDED_UNAVAILABLE' | 'EXCLUDED_OVERLAP';
-  reason: string;
-  score?: number;
+type Slot = Pick<Round, 'id' | 'date' | 'startTime' | 'endTime'>;
+
+/** Today's date in local time, as YYYY-MM-DD. */
+export const today = () => new Date().toLocaleDateString('en-CA');
+
+/** True if the SPR is already on duty for another round at the same time. */
+export const isBusy = (sprId: string, slot: Slot, rounds: Round[]) =>
+  rounds.some(
+    (r) =>
+      r.id !== slot.id && r.assignedSprIds.includes(sprId) &&
+      r.date === slot.date && r.startTime < slot.endTime && slot.startTime < r.endTime
+  );
+
+function shuffle<T>(items: T[]): T[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
 }
 
-export function allocateSPRsForRound(
-  round: Round,
-  countNeeded: number,
-  allSprs: SPR[],
-  currentCycle: SPRCycle,
-  existingRounds: Round[]
-): {
-  selectedSprs: SPR[];
-  debugLog: AllocationDebugStep[];
-  cycleClosed: boolean;
-} {
-  const debugLog: AllocationDebugStep[] = [];
-  const roundStartMs = new Date(`${round.date}T${round.startTime}`).getTime();
-  const roundEndMs = new Date(`${round.date}T${round.endTime}`).getTime();
+/**
+ * Picks SPRs at random. Nobody gets a second duty in a cycle: a new cycle starts only
+ * once every SPR has had one. If the only SPRs left are busy at that time, fewer are
+ * picked than asked for, rather than breaking that rule.
+ */
+export function pickSprs(slot: Slot, count: number, sprs: SPR[], cycle: SPRCycle, rounds: Round[], onDuty: string[] = []) {
+  const picked: { id: string; cycleId: number }[] = [];
+  const used = new Set(sprs.filter((s) => s.usedInCurrentCycle).map((s) => s.id));
+  let cycleId = cycle.id;
 
-  const evaluateSprs = (sprList: SPR[], allowUsedInCycle: boolean) => {
-    const pool: { spr: SPR; score: number }[] = [];
-    for (const spr of sprList) {
-      if (!allowUsedInCycle && spr.usedInCurrentCycle) {
-        debugLog.push({
-          sprId: spr.id,
-          sprName: spr.name,
-          status: 'EXCLUDED_USED_IN_CYCLE',
-          reason: `Already performed duty in Cycle #${currentCycle.id}`,
-        });
-        continue;
-      }
-
-      // Check explicit self-unavailability
-      const isUnavailable = spr.unavailabilities?.some((un) => {
-        const uFrom = new Date(un.fromDate).getTime();
-        const uTo = new Date(un.toDate).getTime();
-        const rDate = new Date(round.date).getTime();
-        return rDate >= uFrom && rDate <= uTo;
-      });
-
-      if (isUnavailable) {
-        debugLog.push({
-          sprId: spr.id,
-          sprName: spr.name,
-          status: 'EXCLUDED_UNAVAILABLE',
-          reason: 'Marked self as unavailable on calendar (Exam/Leave)',
-        });
-        continue;
-      }
-
-      // Check overlapping round assignments
-      const hasOverlap = existingRounds.some((r) => {
-        if (r.id === round.id || !r.assignedSprIds?.includes(spr.id)) return false;
-        const rStart = new Date(`${r.date}T${r.startTime}`).getTime();
-        const rEnd = new Date(`${r.date}T${r.endTime}`).getTime();
-        return roundStartMs < rEnd && roundEndMs > rStart;
-      });
-
-      if (hasOverlap) {
-        debugLog.push({
-          sprId: spr.id,
-          sprName: spr.name,
-          status: 'EXCLUDED_OVERLAP',
-          reason: 'Assigned to another overlapping round at this venue/time',
-        });
-        continue;
-      }
-
-      // Soft ranking score: lower total duties = higher score priority
-      const score = 100 - spr.totalDuties * 5 + Math.random() * 2;
-      pool.push({ spr, score });
-      debugLog.push({
-        sprId: spr.id,
-        sprName: spr.name,
-        status: 'QUALIFIED',
-        reason: `Eligible. Total duties so far: ${spr.totalDuties}. Score: ${score.toFixed(1)}`,
-        score,
-      });
+  while (picked.length < count) {
+    const taken = new Set([...onDuty, ...picked.map((p) => p.id)]);
+    const free = (s: SPR) => !taken.has(s.id) && !isBusy(s.id, slot, rounds);
+    const [next] = shuffle(sprs.filter((s) => !used.has(s.id) && free(s)));
+    if (next) {
+      used.add(next.id);
+      picked.push({ id: next.id, cycleId });
+    } else if (sprs.every((s) => used.has(s.id)) && sprs.some(free)) {
+      used.clear();
+      cycleId += 1;
+    } else {
+      break;
     }
-    return pool;
-  };
-
-  // Pass 1: Try with current cycle unused SPRs
-  let candidatePool = evaluateSprs(allSprs, false);
-  candidatePool.sort((a, b) => b.score - a.score);
-
-  let selectedSprs = candidatePool.slice(0, countNeeded).map((item) => item.spr);
-  let cycleClosed = false;
-
-  // Pass 2: If we didn't reach countNeeded, reset cycle and grab additional SPRs from remaining pool
-  if (selectedSprs.length < countNeeded && allSprs.length > selectedSprs.length) {
-    cycleClosed = true;
-    const remainingNeeded = countNeeded - selectedSprs.length;
-    const alreadySelectedIds = new Set(selectedSprs.map((s) => s.id));
-    const unselectedSprs = allSprs.filter((s) => !alreadySelectedIds.has(s.id));
-
-    const extraPool = evaluateSprs(unselectedSprs, true);
-    extraPool.sort((a, b) => b.score - a.score);
-
-    const extraSelected = extraPool.slice(0, remainingNeeded).map((item) => item.spr);
-    selectedSprs = [...selectedSprs, ...extraSelected];
-  } else {
-    const remainingInCycle = allSprs.filter(
-      (s) => !s.usedInCurrentCycle && !selectedSprs.some((sel) => sel.id === s.id)
-    );
-    cycleClosed = remainingInCycle.length === 0;
   }
 
-  return {
-    selectedSprs,
-    debugLog,
-    cycleClosed,
-  };
+  const pickedIds = new Set(picked.map((p) => p.id));
+  const nextSprs = sprs.map((s) => ({
+    ...s,
+    totalDuties: s.totalDuties + (pickedIds.has(s.id) ? 1 : 0),
+    usedInCurrentCycle: used.has(s.id),
+  }));
+  return { picked, sprs: nextSprs, cycle: countCycle({ ...cycle, id: cycleId }, nextSprs) };
+}
+
+export const countCycle = (cycle: SPRCycle, sprs: SPR[]): SPRCycle => ({
+  ...cycle,
+  totalSprsInPool: sprs.length,
+  usedSprCount: sprs.filter((s) => s.usedInCurrentCycle).length,
+});
+
+/** Takes cancelled duties off the count, and puts those SPRs back in the draw for this cycle. */
+export function releaseDuties(sprs: SPR[], removed: SPRDutyAssignment[], remaining: SPRDutyAssignment[], cycle: SPRCycle): SPR[] {
+  return sprs.map((s) => {
+    const mine = removed.filter((d) => d.sprId === s.id);
+    if (mine.length === 0) return s;
+    const inThisCycle = (d: SPRDutyAssignment) => d.sprId === s.id && d.cycleId === cycle.id;
+    const backInDraw = mine.some(inThisCycle) && !remaining.some(inThisCycle);
+    return {
+      ...s,
+      totalDuties: Math.max(0, s.totalDuties - mine.length),
+      usedInCurrentCycle: backInDraw ? false : s.usedInCurrentCycle,
+    };
+  });
 }

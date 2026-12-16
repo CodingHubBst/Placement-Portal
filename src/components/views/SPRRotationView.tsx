@@ -1,442 +1,171 @@
 import React, { useState } from 'react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { usePortal } from '../../context/PortalContext';
-import { SPR } from '../../types';
-import {
-  Building2,
-  Clock,
-  MapPin,
-  Trash2,
-  UserPlus,
-  X,
-  ChevronRight,
-  UserCheck,
-} from 'lucide-react';
+import type { SPR } from '../../types';
+import { today } from '../../utils/sprAllocationEngine';
+import { inputClass, labelClass } from '../RoundFields';
 
-export const SPRRotationView: React.FC = () => {
-  const { sprs, dutyAssignments, addSpr, deleteSpr } = usePortal();
+interface DialogProps {
+  title: string;
+  onSubmit: () => void;
+  onClose: () => void;
+  children: React.ReactNode;
+}
 
-  // State for SPR details modal
-  const [selectedSprDetails, setSelectedSprDetails] = useState<SPR | null>(null);
+const Dialog: React.FC<DialogProps> = ({ title, onSubmit, onClose, children }) => (
+  <div className="fixed inset-0 bg-slate-950/60 flex items-center justify-center p-4 z-50">
+    <form onSubmit={(e) => { e.preventDefault(); onSubmit(); }} className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <h3 className="text-lg font-extrabold text-slate-900">{title}</h3>
+      {children}
+      <div className="flex justify-end gap-3">
+        <button type="button" onClick={onClose} className="px-4 py-2 text-sm font-bold text-slate-600 cursor-pointer">Cancel</button>
+        <button type="submit" className="px-5 py-2.5 bg-[#0B132B] hover:bg-slate-800 text-white text-sm font-bold rounded-xl cursor-pointer">Save</button>
+      </div>
+    </form>
+  </div>
+);
 
-  // Add SPR Modal state
-  const [showAddSprModal, setShowAddSprModal] = useState(false);
-  const [newSprName, setNewSprName] = useState('');
-  const [newSprSapId, setNewSprSapId] = useState('');
-  const [newSprBranch, setNewSprBranch] = useState('B.Tech CSE');
-  const [newSprEmail, setNewSprEmail] = useState('');
-  const [newSprPhone, setNewSprPhone] = useState('');
+/** "Name, SAP ID" per line; the SAP ID may be left out. */
+const parsePeople = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => {
+      const [name, sapId = ''] = line.split(/[,\t]/).map((part) => part.trim());
+      return { name, sapId };
+    })
+    .filter((p) => p.name);
 
-  const handleAddSprSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newSprName || !newSprSapId) return;
+const AddSprs: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const { sprs, addSprs } = usePortal();
+  const [text, setText] = useState('');
+  const [error, setError] = useState<string | null>(null);
 
-    addSpr({
-      name: newSprName,
-      sapId: newSprSapId,
-      branch: newSprBranch || 'B.Tech CSE',
-      email: newSprEmail,
-      phone: newSprPhone,
-    });
-
-    setNewSprName('');
-    setNewSprSapId('');
-    setNewSprEmail('');
-    setNewSprPhone('');
-    setShowAddSprModal(false);
+  const save = () => {
+    const people = parsePeople(text);
+    const owners = new Map(sprs.filter((s) => s.sapId).map((s) => [s.sapId, s.name.toLowerCase()]));
+    for (const { name, sapId } of people) {
+      if (!sapId) continue;
+      const owner = owners.get(sapId);
+      if (owner && owner !== name.toLowerCase()) {
+        setError(`SAP ID ${sapId} is used for two different people.`);
+        return;
+      }
+      owners.set(sapId, name.toLowerCase());
+    }
+    if (people.length) addSprs(people);
+    onClose();
   };
 
   return (
-    <div className="space-y-8 select-none pb-12">
-      {/* Header & Main Title */}
-      <div>
-        <div className="text-[11px] font-extrabold tracking-widest text-slate-400 uppercase mb-1">
-          STUDENT PLACEMENT REPRESENTATIVES
-        </div>
-        <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight mb-2">
-          SPR rotation
-        </h2>
-        <p className="text-sm font-medium text-slate-500 max-w-3xl">
-          Register SPR representatives and view detailed company drive duty allocations, venues handled, and process history.
-        </p>
-      </div>
+    <Dialog title="Add SPRs" onSubmit={save} onClose={onClose}>
+      <label className={labelClass}>
+        <span>One person per line: name, SAP ID</span>
+        <textarea required autoFocus rows={8} value={text} onChange={(e) => { setText(e.target.value); setError(null); }} placeholder={'Full name, 500123456\nFull name'} className={inputClass} />
+      </label>
+      <p className="text-xs text-slate-600">To fill in SAP IDs for people already on the list, paste their names again with the ID.</p>
+      {error && <p role="alert" className="text-xs font-bold text-rose-700">{error}</p>}
+    </Dialog>
+  );
+};
 
-      {/* Primary Action Button */}
-      <div className="flex items-center justify-between flex-wrap gap-4 border-b border-slate-200/60 pb-6">
-        <button
-          onClick={() => setShowAddSprModal(true)}
-          className="inline-flex items-center space-x-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-sm font-extrabold px-5 py-3 rounded-2xl shadow-md transition-all active:scale-95 cursor-pointer"
-        >
-          <UserPlus className="w-4 h-4" />
-          <span>Add SPR Name</span>
+const EditSpr: React.FC<{ spr: SPR; onClose: () => void }> = ({ spr, onClose }) => {
+  const { sprs, updateSpr } = usePortal();
+  const [name, setName] = useState(spr.name);
+  const [sapId, setSapId] = useState(spr.sapId);
+  const taken = sapId.trim() !== '' && sprs.some((s) => s.id !== spr.id && s.sapId === sapId.trim());
+
+  const save = () => {
+    if (taken || !name.trim()) return;
+    updateSpr(spr.id, { name: name.trim(), sapId: sapId.trim() });
+    onClose();
+  };
+
+  return (
+    <Dialog title="Edit SPR" onSubmit={save} onClose={onClose}>
+      <label className={labelClass}><span>Name</span><input required value={name} onChange={(e) => setName(e.target.value)} className={inputClass} /></label>
+      <label className={labelClass}><span>SAP ID</span><input value={sapId} onChange={(e) => setSapId(e.target.value)} className={inputClass} /></label>
+      {taken && <p role="alert" className="text-xs font-bold text-rose-700">Another SPR already has this SAP ID.</p>}
+    </Dialog>
+  );
+};
+
+export const SPRRotationView: React.FC = () => {
+  const { sprs, sprCycle, dutyAssignments, deleteSpr } = usePortal();
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<SPR | null>(null);
+  const [search, setSearch] = useState('');
+  const done = sprs.filter((s) => s.usedInCurrentCycle).length;
+  const withoutId = sprs.filter((s) => !s.sapId).length;
+  const shown = sprs
+    .filter((s) => `${s.name} ${s.sapId}`.toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const remove = (s: SPR) => {
+    if (window.confirm(`Remove ${s.name} from the SPR list? They are also taken off upcoming rounds.`)) deleteSpr(s.id);
+  };
+
+  return (
+    <div className="space-y-6 pb-12">
+      <div className="flex items-center justify-between gap-4">
+        <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">SPR rotation</h2>
+        <button onClick={() => setAdding(true)} className="inline-flex items-center gap-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-sm font-extrabold px-4 py-2.5 rounded-xl cursor-pointer whitespace-nowrap">
+          <Plus className="w-4 h-4" /> Add SPRs
         </button>
+      </div>
 
-        <div className="text-xs font-bold text-slate-500 bg-white px-4 py-2 rounded-xl border border-slate-200 shadow-2xs">
-          Registered SPR Roster: <span className="text-slate-900 font-extrabold">{sprs.length} Active Representatives</span>
+      <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6 space-y-2">
+        <div className="text-sm font-extrabold text-slate-900">Cycle {sprCycle.id}: {done} of {sprs.length} SPRs have had a duty</div>
+        <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+          <div className="h-full bg-amber-500" style={{ width: `${sprs.length ? (done / sprs.length) * 100 : 0}%` }} />
+        </div>
+        <p className="text-xs text-slate-600">SPRs are picked at random. The next cycle starts once everyone has had a duty.</p>
+        {withoutId > 0 && <p className="text-xs font-bold text-amber-800">{withoutId} SPR(s) have no SAP ID yet. They can be given duties, but need a SAP ID before they can sign in.</p>}
+      </div>
+
+      <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6 space-y-4">
+        <input aria-label="Search SPRs" placeholder="Search by name or SAP ID" value={search} onChange={(e) => setSearch(e.target.value)} className={`${inputClass} max-w-xs`} />
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs text-slate-600 border-b border-slate-200">
+              <tr>
+                <th className="p-3">Name</th>
+                <th className="p-3">SAP ID</th>
+                <th className="p-3">Duties</th>
+                <th className="p-3">This cycle</th>
+                <th className="p-3">Rounds</th>
+                <th className="p-3"><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {shown.map((s) => (
+                <tr key={s.id} className="align-top">
+                  <td className="p-3 font-bold text-slate-900">{s.name}</td>
+                  <td className="p-3 text-slate-700 whitespace-nowrap">{s.sapId || 'Not set'}</td>
+                  <td className="p-3 font-extrabold text-slate-900">{s.totalDuties}</td>
+                  <td className="p-3">
+                    <span className={`text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${s.usedInCurrentCycle ? 'bg-slate-100 text-slate-700' : 'bg-emerald-50 text-emerald-800'}`}>
+                      {s.usedInCurrentCycle ? 'Had a duty' : 'Still due'}
+                    </span>
+                  </td>
+                  <td className="p-3 text-xs text-slate-600">
+                    {dutyAssignments.filter((d) => d.sprId === s.id).map((d) => (
+                      <div key={d.id}>{d.companyName}, {d.roundName} ({d.date}{d.date < today() ? ', done' : ''})</div>
+                    ))}
+                  </td>
+                  <td className="p-3 whitespace-nowrap text-right">
+                    <button aria-label={`Edit ${s.name}`} onClick={() => setEditing(s)} className="p-2 text-slate-500 hover:bg-slate-100 rounded-xl cursor-pointer"><Pencil className="w-4 h-4" /></button>
+                    <button aria-label={`Remove ${s.name}`} onClick={() => remove(s)} className="p-2 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl cursor-pointer"><Trash2 className="w-4 h-4" /></button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {shown.length === 0 && <p className="p-3 text-sm text-slate-600">{sprs.length ? 'No SPR matches that search.' : 'No SPRs yet. Choose Add SPRs to paste your list.'}</p>}
         </div>
       </div>
 
-      {/* SPR Cards Roster Grid */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xl font-bold text-slate-900 tracking-tight">
-            Active SPR Roster ({sprs.length})
-          </h3>
-          <span className="text-xs text-slate-400 font-medium">💡 Click any SPR card to view full duty history & venues</span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {sprs.map((spr) => {
-            const sprDuties = dutyAssignments.filter(
-              (d) => d.sprId === spr.id || d.sprName.toLowerCase() === spr.name.toLowerCase()
-            );
-
-            return (
-              <div
-                key={spr.id}
-                onClick={() => setSelectedSprDetails(spr)}
-                className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:border-amber-400 hover:shadow-md transition-all cursor-pointer group space-y-4 relative overflow-hidden"
-              >
-                {/* Decorative Top Accent Line on Hover */}
-                <div className="absolute top-0 left-0 right-0 h-1 bg-transparent group-hover:bg-amber-400 transition-colors" />
-
-                <div>
-                  {/* Top Avatar & Name Header */}
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center space-x-3">
-                      <div className="w-12 h-12 rounded-2xl bg-[#0B132B] text-amber-400 flex items-center justify-center font-extrabold text-base shadow-xs group-hover:scale-105 transition-transform">
-                        {spr.name.split(' ').map((n) => n[0]).join('')}
-                      </div>
-                      <div>
-                        <div className="font-extrabold text-slate-900 text-base group-hover:text-amber-900 transition-colors">
-                          {spr.name}
-                        </div>
-                        <div className="text-xs text-slate-400 font-mono font-semibold">
-                          SAP: {spr.sapId} · {spr.branch}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteSpr(spr.id);
-                      }}
-                      className="p-1.5 text-slate-300 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
-                      title="Remove SPR"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  {/* Status Badges */}
-                  <div className="flex items-center space-x-2 mt-4">
-                    <span className="text-[11px] bg-slate-100 text-slate-700 font-bold px-3 py-1 rounded-full">
-                      Total Duties: {spr.totalDuties}
-                    </span>
-                    <span
-                      className={`text-[11px] font-bold px-3 py-1 rounded-full border ${
-                        spr.usedInCurrentCycle
-                          ? 'bg-amber-50 text-amber-800 border-amber-200'
-                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      }`}
-                    >
-                      {spr.usedInCurrentCycle ? '• Active in Cycle' : '• Available'}
-                    </span>
-                  </div>
-
-                  {/* Duties Preview Summary */}
-                  <div className="mt-4 pt-4 border-t border-slate-100 space-y-2">
-                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center justify-between">
-                      <span>Companies Handled ({sprDuties.length})</span>
-                      <Building2 className="w-3.5 h-3.5 text-slate-400" />
-                    </div>
-
-                    {sprDuties.length > 0 ? (
-                      <div className="space-y-2">
-                        {sprDuties.slice(0, 2).map((duty) => (
-                          <div
-                            key={duty.id}
-                            className="bg-slate-50 p-3 rounded-2xl border border-slate-200/60 space-y-1 text-xs"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="font-extrabold text-slate-900">{duty.companyName}</span>
-                              <span
-                                className={`text-[9px] font-extrabold px-2 py-0.5 rounded-full ${
-                                  duty.status === 'COMPLETED'
-                                    ? 'bg-slate-200 text-slate-700'
-                                    : 'bg-amber-100 text-amber-800'
-                                }`}
-                              >
-                                {duty.status === 'COMPLETED' ? 'COMPLETED' : 'ASSIGNED'}
-                              </span>
-                            </div>
-                            <div className="text-[11px] font-medium text-slate-600">
-                              {duty.roundName}
-                            </div>
-                            <div className="flex items-center justify-between text-[10px] text-slate-400 pt-0.5">
-                              <span>📍 {duty.venue}</span>
-                              <span>🕒 {duty.timeWindow}</span>
-                            </div>
-                          </div>
-                        ))}
-                        {sprDuties.length > 2 && (
-                          <div className="text-[11px] font-bold text-amber-600 text-center pt-1">
-                            +{sprDuties.length - 2} more duties recorded
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="text-xs text-slate-400 font-medium bg-slate-50 p-3 rounded-2xl border border-slate-100 text-center italic">
-                        No duty assigned yet in current cycle. Click to inspect details.
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Card Action Hint */}
-                <div className="pt-2 flex items-center justify-between text-xs font-extrabold text-amber-600 group-hover:text-amber-700">
-                  <span>View Details & Venues</span>
-                  <ChevronRight className="w-4 h-4 transform group-hover:translate-x-1 transition-transform" />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* SPR Details Modal */}
-      {selectedSprDetails && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 select-none">
-          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-100 overflow-hidden">
-            {/* Sticky Modal Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 shrink-0 bg-white">
-              <div className="flex items-center space-x-3">
-                <div className="w-10 h-10 rounded-xl bg-[#0B132B] text-amber-400 font-extrabold flex items-center justify-center text-sm">
-                  {selectedSprDetails.name.split(' ').map((n) => n[0]).join('')}
-                </div>
-                <div>
-                  <h3 className="text-lg font-extrabold text-slate-900">
-                    {selectedSprDetails.name}
-                  </h3>
-                  <p className="text-xs text-slate-400 font-mono font-medium">
-                    SAP ID: {selectedSprDetails.sapId} · {selectedSprDetails.branch}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                onClick={() => setSelectedSprDetails(null)}
-                className="p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-                title="Close"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Scrollable Modal Content */}
-            <div className="p-6 overflow-y-auto flex-1 space-y-6">
-              {/* SPR Overview Stats */}
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                <div>
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Total Duties</span>
-                  <div className="text-sm font-extrabold text-slate-900 mt-0.5">
-                    {selectedSprDetails.totalDuties} Assigned Duties
-                  </div>
-                </div>
-
-                <div>
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Cycle Status</span>
-                  <div className="text-xs font-extrabold text-amber-600 mt-0.5">
-                    {selectedSprDetails.usedInCurrentCycle ? 'Active in Cycle' : 'Available for Next Round'}
-                  </div>
-                </div>
-
-                <div>
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Contact</span>
-                  <div className="text-xs font-medium text-slate-700 mt-0.5">
-                    {selectedSprDetails.phone || selectedSprDetails.email || 'Registered in Roster'}
-                  </div>
-                </div>
-              </div>
-
-              {/* Handled Companies & Venues Detailed Roster */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-2">
-                    <Building2 className="w-4 h-4 text-amber-500" />
-                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
-                      Companies Handled & Assigned Venues
-                    </h4>
-                  </div>
-                  <span className="text-[11px] font-bold text-slate-500">
-                    {dutyAssignments.filter(d => d.sprId === selectedSprDetails.id || d.sprName.toLowerCase() === selectedSprDetails.name.toLowerCase()).length} Records Found
-                  </span>
-                </div>
-
-                {(() => {
-                  const duties = dutyAssignments.filter(
-                    (d) => d.sprId === selectedSprDetails.id || d.sprName.toLowerCase() === selectedSprDetails.name.toLowerCase()
-                  );
-
-                  if (duties.length === 0) {
-                    return (
-                      <div className="bg-slate-50 p-6 rounded-2xl border border-slate-100 text-center space-y-1">
-                        <UserCheck className="w-8 h-8 text-slate-300 mx-auto" />
-                        <div className="text-xs font-bold text-slate-700">No duty history recorded yet</div>
-                        <p className="text-[11px] text-slate-400">
-                          This representative is available in the SPR pool and ready for allocation in upcoming drive rounds.
-                        </p>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div className="space-y-3">
-                      {duties.map((duty) => (
-                        <div
-                          key={duty.id}
-                          className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs space-y-2 hover:border-amber-400/60 transition-all"
-                        >
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center space-x-2">
-                              <span className="font-extrabold text-slate-900 text-sm">{duty.companyName}</span>
-                              <span className="text-xs text-slate-400 font-semibold">• {duty.roundName}</span>
-                            </div>
-                            <span
-                              className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${
-                                duty.status === 'COMPLETED'
-                                  ? 'bg-slate-100 text-slate-600 border-slate-200'
-                                  : 'bg-amber-50 text-amber-800 border-amber-200'
-                              }`}
-                            >
-                              {duty.status === 'COMPLETED' ? 'Completed' : 'Duty Assigned'}
-                            </span>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-100 text-slate-600">
-                            <div className="flex items-center space-x-1.5 font-medium">
-                              <MapPin className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                              <span className="truncate">Venue: <strong className="text-slate-900">{duty.venue}</strong></span>
-                            </div>
-
-                            <div className="flex items-center space-x-1.5 font-medium">
-                              <Clock className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                              <span>Time: <strong className="text-slate-900">{duty.timeWindow}</strong></span>
-                            </div>
-                          </div>
-
-                          {/* Venue & Time info */}
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })()}
-              </div>
-            </div>
-
-            {/* Sticky Modal Footer */}
-            <div className="flex items-center justify-end px-6 py-4 border-t border-slate-100 shrink-0 bg-slate-50/50">
-              <button
-                onClick={() => setSelectedSprDetails(null)}
-                className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold px-5 py-2.5 rounded-xl transition-all cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Add New SPR Modal */}
-      {showAddSprModal && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-slate-100">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center space-x-2">
-                <UserPlus className="w-5 h-5 text-amber-500" />
-                <h3 className="text-base font-extrabold text-slate-900">Add New SPR Representative</h3>
-              </div>
-              <button onClick={() => setShowAddSprModal(false)} className="text-slate-400 font-bold hover:text-slate-600">✕</button>
-            </div>
-
-            <form onSubmit={handleAddSprSubmit} className="space-y-3 text-xs">
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">SPR Full Name *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Vikramaditya Singh"
-                  value={newSprName}
-                  onChange={(e) => setNewSprName(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-bold outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">SAP ID *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. 59001240"
-                  value={newSprSapId}
-                  onChange={(e) => setNewSprSapId(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-mono font-bold outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">Branch / Discipline</label>
-                <input
-                  type="text"
-                  placeholder="e.g. B.Tech CSE - Cloud Computing"
-                  value={newSprBranch}
-                  onChange={(e) => setNewSprBranch(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-bold outline-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Email Address</label>
-                  <input
-                    type="email"
-                    placeholder="student@stu.upes.ac.in"
-                    value={newSprEmail}
-                    onChange={(e) => setNewSprEmail(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-bold outline-none text-[11px]"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Phone Number</label>
-                  <input
-                    type="text"
-                    placeholder="+91 98765 00000"
-                    value={newSprPhone}
-                    onChange={(e) => setNewSprPhone(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 font-bold outline-none text-[11px]"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-3 flex justify-end space-x-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowAddSprModal(false)}
-                  className="px-4 py-2 font-bold text-slate-600 hover:bg-slate-100 rounded-xl"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 bg-[#0B132B] hover:bg-slate-800 text-white font-extrabold rounded-xl shadow-md cursor-pointer"
-                >
-                  Save SPR Name
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {adding && <AddSprs onClose={() => setAdding(false)} />}
+      {editing && <EditSpr spr={editing} onClose={() => setEditing(null)} />}
     </div>
   );
 };

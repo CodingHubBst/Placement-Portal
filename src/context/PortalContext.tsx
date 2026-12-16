@@ -12,16 +12,27 @@ import {
   Offer,
   AuditLog,
 } from '../types';
-import { allocateSPRsForRound } from '../utils/sprAllocationEngine';
-import { generateRoundQRToken } from '../utils/qrUtils';
+import { countCycle, isBusy, pickSprs, releaseDuties, today } from '../utils/sprAllocationEngine';
 import {
   diff, fetchState, sendOperations,
   type Operation, type PortalData, type PortalSnapshot,
 } from '../lib/sync';
 import { RejectedError, type SignedInUser } from '../lib/api';
 
+const isPresent = (rs: RoundStudent) => rs.attendanceStatus === 'PRESENT' || rs.attendanceStatus === 'MANUALLY_MARKED';
+
 const POLL_INTERVAL_MS = 4000;
 const RETRY_DELAY_MS = 3000;
+
+/** What the officer fills in for one round. */
+export interface RoundDraft {
+  name: string;
+  venue: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  sprsNeeded: number;
+}
 
 export type SaveStatus = 'saved' | 'saving' | 'retrying';
 
@@ -48,16 +59,26 @@ interface PortalContextType {
   saveError: string | null;
 
   // Actions
-  addCompany: (name: string) => void;
+  /** Adds the company with its rounds, and puts SPRs on duty for each. */
+  addCompany: (name: string, rounds: RoundDraft[]) => void;
   deleteCompany: (id: string) => void;
   /** Returns the new round's id. */
-  createRound: (roundData: Partial<Round>, shortlistedStudents: Student[]) => string;
+  createRound: (companyId: string, draft: RoundDraft) => string;
+  updateRound: (roundId: string, draft: RoundDraft) => void;
+  deleteRound: (roundId: string) => void;
+  /** Turns the attendance distance check on, or off with null. SPRs can only turn it on. */
+  setVenueLocation: (roundId: string, location: { latitude: number; longitude: number; radius?: number } | null) => void;
   /** Returns the round's new roster, including each candidate's attendance link secret. */
   uploadShortlistForRound: (roundId: string, shortlistedStudents: Student[]) => RoundStudent[];
   markAttendance: (roundId: string, sapId: string, method?: string, candidateName?: string) => { success: boolean; message: string };
   manualAttendanceOverride: (roundId: string, sapId: string, status: 'PRESENT' | 'ABSENT', reason: string) => void;
-  triggerSprAllocation: (roundId: string, countNeeded: number) => { success: boolean; count: number };
-  addSpr: (sprData: { name: string; sapId: string; branch: string; email?: string; phone?: string }) => void;
+  /** Puts the next SPR of the rotation on duty, picked at random. False if nobody is free. */
+  addRandomSpr: (roundId: string) => boolean;
+  addSprToRound: (roundId: string, sprId: string) => void;
+  removeSprFromRound: (roundId: string, sprId: string) => void;
+  /** Adds new names; for a name already on the list, fills in the SAP ID instead. */
+  addSprs: (people: { name: string; sapId: string }[]) => void;
+  updateSpr: (id: string, changes: { name: string; sapId: string }) => void;
   deleteSpr: (id: string) => void;
   resolveUnknownSapIds: (newStudents: Student[]) => void;
   regenerateQR: (roundId: string) => void;
@@ -263,7 +284,65 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     setAuditLogs((prev) => [newLog, ...prev]);
   };
 
-  const addCompany = (name: string) => {
+  const makeDuty = (round: Round, spr: SPR, cycleId: number): SPRDutyAssignment => ({
+    id: `duty-${crypto.randomUUID()}`,
+    roundId: round.id,
+    sprId: spr.id,
+    sprName: spr.name,
+    companyName: round.companyName,
+    roundName: round.name,
+    date: round.date,
+    timeWindow: `${round.startTime} - ${round.endTime}`,
+    venue: round.venue,
+    role: 'SPR Duty',
+    status: 'ASSIGNED',
+    assignedAt: new Date().toISOString(),
+    cycleId,
+  });
+
+  const createRounds = (company: Pick<Company, 'id' | 'name'>, drafts: RoundDraft[]) => {
+    const firstNumber = rounds.filter((r) => r.companyId === company.id).length + 1;
+    const created: Round[] = [];
+    const duties: SPRDutyAssignment[] = [];
+    let rotation = { sprs, cycle: sprCycle };
+
+    drafts.forEach((draft, i) => {
+      const id = `rnd-${crypto.randomUUID()}`;
+      const picks = pickSprs({ id, ...draft }, draft.sprsNeeded, rotation.sprs, rotation.cycle, [...rounds, ...created]);
+      rotation = picks;
+      const round: Round = {
+        id,
+        driveId: '',
+        companyId: company.id,
+        companyName: company.name,
+        roundNumber: firstNumber + i,
+        ...draft,
+        type: 'TECHNICAL_INTERVIEW',
+        mode: 'ON_CAMPUS',
+        capacity: 0,
+        qrToken: crypto.randomUUID(),
+        qrExpiresAt: '', // codes stay valid until a new one is made
+        geoFenceEnabled: false,
+        status: 'SCHEDULED',
+        assignedSprIds: picks.picked.map((p) => p.id),
+        totalShortlisted: 0,
+        attendedCount: 0,
+        absentCount: 0,
+      };
+      created.push(round);
+      for (const { id: sprId, cycleId } of picks.picked) {
+        duties.push(makeDuty(round, sprs.find((s) => s.id === sprId)!, cycleId));
+      }
+    });
+
+    setRounds((prev) => [...created, ...prev]);
+    setDutyAssignments((prev) => [...duties, ...prev]);
+    setSprs(rotation.sprs);
+    setSprCycle(() => rotation.cycle);
+    return created;
+  };
+
+  const addCompany = (name: string, drafts: RoundDraft[]) => {
     // Only the name is kept here; package, eligibility and contacts live in Superset.
     const company: Company = {
       id: `comp-${crypto.randomUUID()}`,
@@ -280,134 +359,72 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
       hrContact: { name: '', email: '', phone: '' },
     };
     setCompanies((prev) => [company, ...prev]);
-    addAuditLog('CREATE_COMPANY', `Added company ${name}.`);
+    createRounds(company, drafts);
+    addAuditLog('CREATE_COMPANY', `Added company ${name} with ${drafts.length} round(s).`);
+  };
+
+  const createRound = (companyId: string, draft: RoundDraft) => {
+    const company = companies.find((c) => c.id === companyId)!;
+    const [round] = createRounds(company, [draft]);
+    addAuditLog('CREATE_ROUND', `Created ${draft.name} for ${company.name} with ${round.assignedSprIds.length} SPRs.`);
+    return round.id;
+  };
+
+  const updateRound = (roundId: string, draft: RoundDraft) => {
+    setRounds((prev) => prev.map((r) => (r.id === roundId ? { ...r, ...draft } : r)));
+    setDutyAssignments((prev) =>
+      prev.map((d) =>
+        d.roundId === roundId
+          ? { ...d, roundName: draft.name, date: draft.date, timeWindow: `${draft.startTime} - ${draft.endTime}`, venue: draft.venue }
+          : d
+      )
+    );
+    addAuditLog('UPDATE_ROUND', `Updated round ${draft.name}.`);
+  };
+
+  /** Duties that are cancelled give the SPR their turn back. */
+  const cancelDuties = (isCancelled: (duty: SPRDutyAssignment) => boolean) => {
+    const removed = dutyAssignments.filter(isCancelled);
+    if (removed.length === 0) return;
+    const remaining = dutyAssignments.filter((d) => !isCancelled(d));
+    const nextSprs = releaseDuties(sprs, removed, remaining, sprCycle);
+    setDutyAssignments(remaining);
+    setSprs(nextSprs);
+    setSprCycle((prev) => countCycle(prev, nextSprs));
+  };
+
+  const removeRounds = (ids: Set<string>) => {
+    setRounds((prev) => prev.filter((r) => !ids.has(r.id)));
+    setRoundStudents((prev) => prev.filter((rs) => !ids.has(rs.roundId)));
+    // Duties on past days were really done, so they stay in the SPR's history and count.
+    cancelDuties((d) => ids.has(d.roundId) && d.date >= today());
+  };
+
+  const deleteRound = (roundId: string) => {
+    const round = rounds.find((r) => r.id === roundId);
+    removeRounds(new Set([roundId]));
+    addAuditLog('DELETE_ROUND', `Deleted ${round?.companyName} ${round?.name}.`);
   };
 
   const deleteCompany = (id: string) => {
-    const target = companies.find((c) => c.id === id);
-    const compName = target ? target.name : id;
-
-    const removedRounds = new Set(rounds.filter((r) => r.companyId === id).map((r) => r.id));
-
+    const name = companies.find((c) => c.id === id)?.name ?? id;
     setCompanies((prev) => prev.filter((c) => c.id !== id));
     setDrives((prev) => prev.filter((d) => d.companyId !== id));
-    setRounds((prev) => prev.filter((r) => r.companyId !== id));
-    setRoundStudents((prev) => prev.filter((rs) => !removedRounds.has(rs.roundId)));
-    setDutyAssignments((prev) => prev.filter((d) => !removedRounds.has(d.roundId)));
-
-    addAuditLog('DELETE_COMPANY', `Deleted company profile and active processes for ${compName}.`);
+    removeRounds(new Set(rounds.filter((r) => r.companyId === id).map((r) => r.id)));
+    addAuditLog('DELETE_COMPANY', `Deleted ${name} and its rounds.`);
   };
 
-  const createRound = (roundData: Partial<Round> & { sprsNeeded?: number }, shortlistedStudents: Student[]) => {
-    const companyName = roundData.companyName || 'Company';
-    const roundName = roundData.name || 'Round';
-    const roundId = `rnd-${crypto.randomUUID()}`;
-    const driveId = roundData.driveId || '';
-    const companyId = roundData.companyId || '';
-
-    const qrResult = generateRoundQRToken(roundId, driveId, companyName, roundName, 60);
-
-    const sprsNeededCount = roundData.sprsNeeded ?? 3;
-
-    // Build base round model
-    const mockRoundForAlloc: Round = {
-      id: roundId,
-      driveId,
-      companyId,
-      companyName,
-      roundNumber: roundData.roundNumber || 1,
-      name: roundName,
-      type: roundData.type || 'TECHNICAL_INTERVIEW',
-      mode: roundData.mode || 'ON_CAMPUS',
-      date: roundData.date || new Date().toISOString().split('T')[0],
-      startTime: roundData.startTime || '10:00',
-      endTime: roundData.endTime || '13:00',
-      venue: roundData.venue || 'Block A - Lab 1',
-      capacity: roundData.capacity || 50,
-      qrToken: qrResult.token,
-      qrExpiresAt: qrResult.expiresAtIso,
-      geoFenceEnabled: false,
-      status: 'SCHEDULED',
-      assignedSprIds: [],
-      totalShortlisted: shortlistedStudents.length,
-      attendedCount: 0,
-      absentCount: 0,
-    };
-
-    // Run SPR Allocation Engine for exact sprsNeededCount
-    const allocResult = allocateSPRsForRound(mockRoundForAlloc, sprsNeededCount, sprs, sprCycle, rounds);
-    const allocatedSprIds = allocResult.selectedSprs.map((s) => s.id);
-
-    const newRound: Round = {
-      ...mockRoundForAlloc,
-      assignedSprIds: allocatedSprIds,
-    };
-
-    setRounds((prev) => [newRound, ...prev]);
-
-    // Save assigned SPR state & duty assignments
-    if (allocatedSprIds.length > 0) {
-      setSprs((prev) =>
-        prev.map((s) => {
-          const wasSelected = allocatedSprIds.includes(s.id);
-          const updatedTotalDuties = wasSelected ? s.totalDuties + 1 : s.totalDuties;
-          const updatedUsedInCycle = allocResult.cycleClosed ? false : (wasSelected || s.usedInCurrentCycle);
-          return {
-            ...s,
-            totalDuties: updatedTotalDuties,
-            usedInCurrentCycle: updatedUsedInCycle,
-          };
-        })
-      );
-
-      const newDuties: SPRDutyAssignment[] = allocResult.selectedSprs.map((spr) => ({
-        id: `duty-${Date.now()}-${spr.id}`,
-        roundId,
-        sprId: spr.id,
-        sprName: spr.name,
-        companyName,
-        roundName,
-        date: newRound.date,
-        timeWindow: `${newRound.startTime} - ${newRound.endTime}`,
-        venue: newRound.venue,
-        role: 'SPR Duty',
-        status: 'ASSIGNED',
-        assignedAt: new Date().toISOString(),
-      }));
-
-      setDutyAssignments((prev) => [...newDuties, ...prev]);
-
-      setSprCycle((prev) => {
-        const newUsed = prev.usedSprCount + allocatedSprIds.length;
-        const isClosed = allocResult.cycleClosed;
-        return {
-          ...prev,
-          totalSprsInPool: sprs.length,
-          usedSprCount: isClosed ? 0 : newUsed,
-          id: isClosed ? prev.id + 1 : prev.id,
-          status: isClosed ? 'OPEN' : prev.status,
-        };
-      });
-    }
-
-    // Create RoundStudent entries
-    const newRoundStudents: RoundStudent[] = shortlistedStudents.map((st, i) => ({
-      roundId,
-      studentId: st.id,
-      sapId: st.sapId,
-      studentName: st.name,
-      email: st.email,
-      phone: st.phone,
-      branch: st.branch,
-      shortlistStatus: 'SHORTLISTED',
-      attendanceStatus: 'PENDING',
-      scanToken: crypto.randomUUID(),
-      panelNumber: `Panel ${(i % 4) + 1} (Room ${(i % 4) + 101})`,
-    }));
-
-    setRoundStudents((prev) => [...newRoundStudents, ...prev]);
-    addAuditLog('CREATE_ROUND', `Created ${roundName} for ${companyName} with ${shortlistedStudents.length} shortlisted candidates and ${allocatedSprIds.length} allocated SPRs.`);
-    return roundId;
+  const setVenueLocation = (roundId: string, location: { latitude: number; longitude: number; radius?: number } | null) => {
+    setRounds((prev) =>
+      prev.map((r) => {
+        if (r.id !== roundId) return r;
+        if (!location) return { ...r, geoFenceEnabled: false };
+        const { latitude, longitude, radius } = location;
+        return { ...r, geoFenceEnabled: true, latitude, longitude, geoRadius: radius ?? r.geoRadius ?? 150 };
+      })
+    );
+    if (isOfficer) addAuditLog('VENUE_LOCATION', `${location ? 'Set' : 'Turned off'} the location check for round ${roundId}.`);
+    else if (location) enqueue({ type: 'venueLocation', roundId, latitude: location.latitude, longitude: location.longitude });
   };
 
   const uploadShortlistForRound = (roundId: string, shortlistedStudents: Student[]) => {
@@ -444,7 +461,8 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
         r.id === roundId
           ? {
               ...r,
-              totalShortlisted: shortlistedStudents.length,
+              totalShortlisted: newRoundStudents.length,
+              attendedCount: newRoundStudents.filter(isPresent).length,
             }
           : r
       )
@@ -523,6 +541,9 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
 
   const manualAttendanceOverride = (roundId: string, sapId: string, status: 'PRESENT' | 'ABSENT', reason: string) => {
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const record = roundStudents.find((rs) => rs.roundId === roundId && rs.sapId === sapId);
+    const change = Number(status === 'PRESENT') - Number(record ? isPresent(record) : false);
+    if (change) setRounds((prev) => prev.map((r) => (r.id === roundId ? { ...r, attendedCount: Math.max(0, r.attendedCount + change) } : r)));
 
     setRoundStudents((prev) =>
       prev.map((rs) =>
@@ -540,104 +561,87 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     addAuditLog('MANUAL_ATTENDANCE_OVERRIDE', `Manual override set to ${status} for SAP ${sapId}. Reason: ${reason}`);
   };
 
-  const triggerSprAllocation = (roundId: string, countNeeded: number) => {
-    const round = rounds.find((r) => r.id === roundId);
-    if (!round) return { success: false, count: 0 };
-
-    const notYetAssigned = sprs.filter((s) => !round.assignedSprIds?.includes(s.id));
-    const allocation = allocateSPRsForRound(round, countNeeded, notYetAssigned, sprCycle, rounds);
-
-    if (allocation.selectedSprs.length === 0) {
-      return { success: false, count: 0 };
-    }
-
-    const selectedIds = allocation.selectedSprs.map((s) => s.id);
-
-    // Update round assigned SPRs
-    setRounds((prev) =>
-      prev.map((r) => (r.id === roundId ? { ...r, assignedSprIds: [...r.assignedSprIds, ...selectedIds] } : r))
-    );
-
-    // Update SPR used flags and duty counts
-    setSprs((prev) =>
-      prev.map((s) => {
-        const wasSelected = selectedIds.includes(s.id);
-        const updatedTotalDuties = wasSelected ? s.totalDuties + 1 : s.totalDuties;
-        // If cycle completes, reset usedInCurrentCycle to false so duty repeats fairly in next cycle!
-        const updatedUsedInCycle = allocation.cycleClosed ? false : (wasSelected || s.usedInCurrentCycle);
-        return {
-          ...s,
-          totalDuties: updatedTotalDuties,
-          usedInCurrentCycle: updatedUsedInCycle,
-        };
-      })
-    );
-
-    // Create duty assignments
-    const newDuties: SPRDutyAssignment[] = allocation.selectedSprs.map((spr) => ({
-      id: `duty-${Date.now()}-${spr.id}`,
-      roundId,
-      sprId: spr.id,
-      sprName: spr.name,
-      companyName: round.companyName,
-      roundName: round.name,
-      date: round.date,
-      timeWindow: `${round.startTime} - ${round.endTime}`,
-      venue: round.venue,
-      role: 'SPR Duty',
-      status: 'ASSIGNED',
-      assignedAt: new Date().toISOString(),
-    }));
-
-    setDutyAssignments((prev) => [...newDuties, ...prev]);
-
-    // Update cycle count
-    setSprCycle((prev) => {
-      const newUsed = prev.usedSprCount + selectedIds.length;
-      const isClosed = allocation.cycleClosed;
-      return {
-        ...prev,
-        totalSprsInPool: sprs.length,
-        usedSprCount: isClosed ? 0 : newUsed,
-        id: isClosed ? prev.id + 1 : prev.id,
-        status: isClosed ? 'OPEN' : prev.status,
-      };
-    });
-
-    addAuditLog(
-      'SPR_ALLOCATED',
-      `Allocated ${allocation.selectedSprs.length} SPRs (${allocation.selectedSprs.map((s) => s.name).join(', ')}) to ${round.companyName} ${round.name}.`
-    );
-
-    return { success: true, count: allocation.selectedSprs.length };
+  const putOnDuty = (round: Round, sprIds: string[], duties: SPRDutyAssignment[]) => {
+    setRounds((prev) => prev.map((r) => (r.id === round.id ? { ...r, assignedSprIds: [...r.assignedSprIds, ...sprIds] } : r)));
+    setDutyAssignments((prev) => [...duties, ...prev]);
+    addAuditLog('SPR_ALLOCATED', `Put ${duties.map((d) => d.sprName).join(', ')} on duty for ${round.companyName} ${round.name}.`);
   };
 
-  const addSpr = (sprData: { name: string; sapId: string; branch: string; email?: string; phone?: string }) => {
-    const newSpr: SPR = {
-      id: `spr-${Date.now()}`,
-      studentId: `st-${Date.now()}`,
-      sapId: sprData.sapId,
-      name: sprData.name,
-      email: sprData.email || `${sprData.name.toLowerCase().replace(/\s+/g, '.')}@stu.upes.ac.in`,
-      phone: sprData.phone || '+91 98765 43210',
-      branch: sprData.branch || 'B.Tech CSE',
-      totalDuties: 0,
-      usedInCurrentCycle: false,
-      unavailabilities: [],
-    };
+  const addRandomSpr = (roundId: string) => {
+    const round = rounds.find((r) => r.id === roundId);
+    if (!round) return false;
+    const result = pickSprs(round, 1, sprs, sprCycle, rounds, round.assignedSprIds);
+    if (result.picked.length === 0) return false;
+    setSprs(result.sprs);
+    setSprCycle(() => result.cycle);
+    putOnDuty(
+      round,
+      result.picked.map((p) => p.id),
+      result.picked.map((p) => makeDuty(round, sprs.find((s) => s.id === p.id)!, p.cycleId))
+    );
+    return true;
+  };
 
-    setSprs((prev) => [newSpr, ...prev]);
-    setSprCycle((prev) => ({ ...prev, totalSprsInPool: prev.totalSprsInPool + 1 }));
-    addAuditLog('ADD_SPR', `Registered new SPR representative: ${sprData.name} (${sprData.sapId}).`);
+  const addSprToRound = (roundId: string, sprId: string) => {
+    const round = rounds.find((r) => r.id === roundId);
+    const spr = sprs.find((s) => s.id === sprId);
+    if (!round || !spr || round.assignedSprIds.includes(sprId) || isBusy(sprId, round, rounds)) return;
+    const nextSprs = sprs.map((s) => (s.id === sprId ? { ...s, totalDuties: s.totalDuties + 1, usedInCurrentCycle: true } : s));
+    setSprs(nextSprs);
+    setSprCycle((prev) => countCycle(prev, nextSprs));
+    putOnDuty(round, [sprId], [makeDuty(round, spr, sprCycle.id)]);
+  };
+
+  const removeSprFromRound = (roundId: string, sprId: string) => {
+    const name = sprs.find((s) => s.id === sprId)?.name ?? sprId;
+    setRounds((prev) =>
+      prev.map((r) => (r.id === roundId ? { ...r, assignedSprIds: r.assignedSprIds.filter((id) => id !== sprId) } : r))
+    );
+    cancelDuties((d) => d.roundId === roundId && d.sprId === sprId);
+    addAuditLog('SPR_REMOVED', `Took ${name} off duty for round ${roundId}.`);
+  };
+
+  const addSprs = (people: { name: string; sapId: string }[]) => {
+    const list = [...sprs];
+    for (const { name, sapId } of people) {
+      const i = list.findIndex((s) => s.name.toLowerCase() === name.toLowerCase() && (!s.sapId || !sapId || s.sapId === sapId));
+      if (i >= 0) {
+        if (sapId) list[i] = { ...list[i], sapId };
+        continue;
+      }
+      list.unshift({
+        id: `spr-${crypto.randomUUID()}`,
+        studentId: '',
+        sapId,
+        name,
+        email: '',
+        phone: '',
+        branch: '',
+        totalDuties: 0,
+        usedInCurrentCycle: false,
+        unavailabilities: [],
+      });
+    }
+    setSprs(list);
+    setSprCycle((prev) => countCycle(prev, list));
+    addAuditLog('ADD_SPR', `Added or updated ${people.length} SPR(s).`);
+  };
+
+  const updateSpr = (id: string, changes: { name: string; sapId: string }) => {
+    setSprs((prev) => prev.map((s) => (s.id === id ? { ...s, ...changes } : s)));
+    setDutyAssignments((prev) => prev.map((d) => (d.sprId === id ? { ...d, sprName: changes.name } : d)));
+    addAuditLog('UPDATE_SPR', `Updated SPR ${changes.name}.`);
   };
 
   const deleteSpr = (id: string) => {
-    const target = sprs.find((s) => s.id === id);
-    setSprs((prev) => prev.filter((s) => s.id !== id));
-    setSprCycle((prev) => ({ ...prev, totalSprsInPool: Math.max(0, prev.totalSprsInPool - 1) }));
-    if (target) {
-      addAuditLog('DELETE_SPR', `Removed SPR representative: ${target.name}.`);
-    }
+    const nextSprs = sprs.filter((s) => s.id !== id);
+    setSprs(nextSprs);
+    setSprCycle((prev) => countCycle(prev, nextSprs));
+    setRounds((prev) =>
+      prev.map((r) => (r.assignedSprIds.includes(id) && r.date >= today() ? { ...r, assignedSprIds: r.assignedSprIds.filter((s) => s !== id) } : r))
+    );
+    setDutyAssignments((prev) => prev.filter((d) => d.sprId !== id || d.date < today()));
+    addAuditLog('DELETE_SPR', `Removed SPR ${sprs.find((s) => s.id === id)?.name ?? id}.`);
   };
 
   const resolveUnknownSapIds = (newStudents: Student[]) => {
@@ -649,14 +653,7 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     const round = rounds.find((r) => r.id === roundId);
     if (!round) return;
 
-    const qrResult = generateRoundQRToken(roundId, round.driveId, round.companyName, round.name, 60);
-    setRounds((prev) =>
-      prev.map((r) =>
-        r.id === roundId
-          ? { ...r, qrToken: qrResult.token, qrExpiresAt: qrResult.expiresAtIso }
-          : r
-      )
-    );
+    setRounds((prev) => prev.map((r) => (r.id === roundId ? { ...r, qrToken: crypto.randomUUID() } : r)));
     addAuditLog('REGENERATE_QR', `Regenerated QR security token for round ${roundId}.`);
   };
 
@@ -684,11 +681,17 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
         addCompany,
         deleteCompany,
         createRound,
+        updateRound,
+        deleteRound,
+        setVenueLocation,
         uploadShortlistForRound,
         markAttendance,
         manualAttendanceOverride,
-        triggerSprAllocation,
-        addSpr,
+        addRandomSpr,
+        addSprToRound,
+        removeSprFromRound,
+        addSprs,
+        updateSpr,
         deleteSpr,
         resolveUnknownSapIds,
         regenerateQR,

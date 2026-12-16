@@ -1,23 +1,24 @@
 import React, { useState } from 'react';
 import { usePortal } from '../../context/PortalContext';
-import { QrCode, Search, CheckCircle2, Clock, Upload, Link, FileSpreadsheet, Plus } from 'lucide-react';
+import { ArrowLeft, QrCode, Search, CheckCircle2, Upload, Link, FileSpreadsheet, Pencil, Plus, Trash2 } from 'lucide-react';
 import { RoundQRControlModal } from '../modals/RoundQRControlModal';
 import { ExcelUploadModal } from '../modals/ExcelUploadModal';
-import { NewRoundModal } from '../modals/NewRoundModal';
+import { RoundModal } from '../modals/RoundModal';
+import { LiveBadge, RoundBlocks } from '../RoundBlocks';
+import { DutyPanel, RoundInfoPanel } from '../RoundDutyPanel';
 import { Student } from '../../types';
 import { exportAnnotatedAttendanceExcel, generateCandidateAttendanceLink } from '../../utils/excelUtils';
 
 export const AttendanceView: React.FC = () => {
   const {
-    rounds, roundStudents, companies, sprs, manualAttendanceOverride, uploadShortlistForRound, triggerSprAllocation, setActiveTab,
+    rounds, roundStudents, companies, manualAttendanceOverride, uploadShortlistForRound, deleteRound, setActiveTab,
   } = usePortal();
   const [chosenRoundId, setSelectedRoundId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   
   // Modals state
   const [showQRModal, setShowQRModal] = useState(false);
-  const [showNewRound, setShowNewRound] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [roundModal, setRoundModal] = useState<'add' | 'edit' | null>(null);
   const [showExcelUpload, setShowExcelUpload] = useState(false);
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
 
@@ -26,9 +27,8 @@ export const AttendanceView: React.FC = () => {
   const [overrideReason, setOverrideReason] = useState('');
   const [overrideStatus, setOverrideStatus] = useState<'PRESENT' | 'ABSENT'>('PRESENT');
 
-  const selectedRound = rounds.find((r) => r.id === chosenRoundId) ?? rounds[0];
+  const selectedRound = rounds.find((r) => r.id === chosenRoundId);
   const selectedRoundId = selectedRound?.id ?? '';
-  const onDuty = sprs.filter((spr) => selectedRound?.assignedSprIds?.includes(spr.id));
   const currentRoundStudents = roundStudents.filter((rs) => rs.roundId === selectedRoundId);
 
   const filteredStudents = currentRoundStudents.filter((st) => {
@@ -49,9 +49,12 @@ export const AttendanceView: React.FC = () => {
     setOverrideReason('');
   };
 
-  const handleAddSpr = () => {
-    const { success } = triggerSprAllocation(selectedRoundId, 1);
-    setNotice(success ? null : 'No other SPR is free at that time.');
+  const handleDeleteRound = () => {
+    if (!selectedRound) return;
+    if (window.confirm(`Delete ${selectedRound.companyName}, ${selectedRound.name}? Its attendance is permanently deleted, and SPRs get their turn back if it has not happened yet.`)) {
+      deleteRound(selectedRound.id);
+      setSelectedRoundId(null);
+    }
   };
 
   const handleCopyRosterLink = (studentSapId: string) => {
@@ -66,17 +69,28 @@ export const AttendanceView: React.FC = () => {
   return (
     <div className="space-y-8 select-none pb-12">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">Attendance</h2>
+        <div className="space-y-2">
+          {selectedRound && (
+            <button onClick={() => { setSelectedRoundId(null); setSearchTerm(''); }} className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 cursor-pointer">
+              <ArrowLeft className="w-4 h-4" /> All rounds
+            </button>
+          )}
+          <div className="flex items-center gap-3">
+            <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">{selectedRound ? `${selectedRound.companyName}, ${selectedRound.name}` : 'Attendance'}</h2>
+            {rounds.length > 0 && <LiveBadge />}
+          </div>
+        </div>
 
         <div className="flex items-center flex-wrap gap-3">
-          <button
-            onClick={() => setShowNewRound(true)}
-            disabled={companies.length === 0}
-            className="inline-flex items-center space-x-2 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 text-xs font-extrabold px-4 py-2.5 rounded-xl cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>New round</span>
-          </button>
+          {!selectedRound && companies.length > 0 && (
+            <button
+              onClick={() => setRoundModal('add')}
+              className="inline-flex items-center space-x-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold px-4 py-2.5 rounded-xl cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add round</span>
+            </button>
+          )}
           {selectedRound && (
             <>
               <button
@@ -93,6 +107,8 @@ export const AttendanceView: React.FC = () => {
                 <QrCode className="w-4 h-4 text-amber-400" />
                 <span>Show venue QR</span>
               </button>
+              <button aria-label="Edit round" onClick={() => setRoundModal('edit')} className="p-2.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl cursor-pointer"><Pencil className="w-4 h-4" /></button>
+              <button aria-label="Delete round" onClick={handleDeleteRound} className="p-2.5 bg-white border border-slate-200 text-slate-700 hover:text-rose-600 rounded-xl cursor-pointer"><Trash2 className="w-4 h-4" /></button>
             </>
           )}
         </div>
@@ -100,74 +116,26 @@ export const AttendanceView: React.FC = () => {
 
       {companies.length === 0 ? (
         <p className="bg-white rounded-3xl p-6 border border-slate-100 text-sm text-slate-600">
-          Add a company first, then create a round for it.{' '}
+          Add a company with its rounds first. Each round then gets its own attendance block here.{' '}
           <button onClick={() => setActiveTab('companies')} className="font-bold text-amber-700 underline cursor-pointer">Go to Companies</button>
         </p>
       ) : rounds.length === 0 ? (
         <p className="bg-white rounded-3xl p-6 border border-slate-100 text-sm text-slate-600">
-          No rounds yet. Choose New round, then upload the shortlist for it.
+          No rounds yet. Choose Add round to create one.
         </p>
       ) : null}
 
-      {/* Select Round Selector Pill Bar */}
-      {rounds.length > 0 && <div className="bg-white rounded-3xl p-4 border border-slate-100 shadow-sm flex items-center space-x-3 overflow-x-auto">
-        <span className="text-xs font-bold text-slate-500 px-2">Round:</span>
-        {rounds.map((r) => {
-          const isSelected = r.id === selectedRoundId;
-          return (
-            <button
-              key={r.id}
-              onClick={() => { setSelectedRoundId(r.id); setNotice(null); }}
-              className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-                isSelected
-                  ? 'bg-[#0B132B] text-white shadow-md'
-                  : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              {r.companyName} · {r.name}
-            </button>
-          );
-        })}
-      </div>}
+      {!selectedRound && <RoundBlocks onOpen={setSelectedRoundId} />}
 
-      {/* Live Attendance Stats */}
       {selectedRound && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm flex items-center justify-between">
-            <div>
-              <span className="text-xs font-bold text-slate-400 uppercase">Attendance Rate</span>
-              <div className="text-3xl font-extrabold text-slate-900 mt-1">
-                {Math.round((presentCount / (currentRoundStudents.length || 1)) * 100)}%
-              </div>
-              <p className="text-xs text-slate-500 mt-1">{presentCount} of {currentRoundStudents.length} present</p>
-            </div>
-            <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
-              <CheckCircle2 className="w-6 h-6" />
-            </div>
+          <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
+            <div className="text-sm font-extrabold text-slate-900">Present</div>
+            <div className="text-4xl font-extrabold text-slate-900 mt-2">{presentCount} <span className="text-lg text-slate-600">of {currentRoundStudents.length}</span></div>
+            <p className="text-xs text-slate-600 mt-2">{currentRoundStudents.length - presentCount} not marked yet</p>
           </div>
-
-          <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm flex items-center justify-between">
-            <div>
-              <span className="text-xs font-bold text-slate-400 uppercase">Pending Candidates</span>
-              <div className="text-3xl font-extrabold text-slate-900 mt-1">
-                {currentRoundStudents.length - presentCount}
-              </div>
-              <p className="text-xs text-slate-500 mt-1">Waiting at venue / panel queue</p>
-            </div>
-            <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
-              <Clock className="w-6 h-6" />
-            </div>
-          </div>
-
-          <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm space-y-2 text-sm">
-            <div className="font-bold text-slate-900">{selectedRound.date}, {selectedRound.startTime} to {selectedRound.endTime}</div>
-            <div className="text-slate-600">{selectedRound.venue}</div>
-            <div className="text-slate-600">
-              SPRs on duty: <strong className="text-slate-900">{onDuty.map((spr) => spr.name).join(', ') || 'none'}</strong>
-            </div>
-            <button onClick={handleAddSpr} className="text-xs font-bold text-amber-700 underline cursor-pointer">Add next SPR in rotation</button>
-            {notice && <p role="status" className="text-xs font-bold text-rose-700">{notice}</p>}
-          </div>
+          <RoundInfoPanel round={selectedRound} />
+          <DutyPanel round={selectedRound} />
         </div>
       )}
 
@@ -248,6 +216,7 @@ export const AttendanceView: React.FC = () => {
                           <span className="text-[9px] opacity-75">({st.attendanceTime})</span>
                         )}
                       </span>
+                      {isPresent && st.markedBy && <div className="text-xs text-slate-500 mt-1">{st.markedBy}</div>}
                     </td>
 
                     {/* Roster Link Column */}
@@ -346,12 +315,13 @@ export const AttendanceView: React.FC = () => {
       {/* QR Control Display Modal */}
       <RoundQRControlModal round={showQRModal ? selectedRound ?? null : null} onClose={() => setShowQRModal(false)} />
 
-      {showNewRound && (
-        <NewRoundModal
-          onClose={() => setShowNewRound(false)}
-          onCreated={(roundId) => {
+      {roundModal && (
+        <RoundModal
+          round={roundModal === 'edit' ? selectedRound : undefined}
+          onClose={() => setRoundModal(null)}
+          onSaved={(roundId) => {
             setSelectedRoundId(roundId);
-            setShowNewRound(false);
+            setRoundModal(null);
           }}
         />
       )}

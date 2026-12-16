@@ -219,3 +219,10 @@ create index if not exists round_students_sap_id_idx on round_students (sap_id);
 create index if not exists duty_assignments_spr_id_idx on duty_assignments (spr_id);
 alter table accounts enable row level security;
 alter table sessions enable row level security;
+
+-- Venue location for the attendance distance check.
+alter table rounds add column if not exists latitude double precision;
+alter table rounds add column if not exists longitude double precision;
+alter table rounds add column if not exists geo_radius integer;
+-- Which rotation cycle a duty counts towards.
+alter table duty_assignments add column if not exists cycle_id integer;

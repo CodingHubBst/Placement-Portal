@@ -27,12 +27,24 @@ On Vercel, connect a Supabase database to the project (Storage tab). That sets `
 - Attendance is counted in the database, so simultaneous or repeated scans count each candidate once.
 - Row level security blocks Supabase's public API. Only the server function can reach the tables.
 
+## SPR rotation
+
+`src/utils/sprAllocationEngine.ts` picks SPRs at random. Nobody gets a second duty until everyone on the list
+has had one; then a new cycle starts. If the only people still due are busy at that time, the place is left open
+for an officer to fill by hand. Cancelling a duty gives the SPR their turn back.
+
+## Location check
+
+Off until an officer or the SPR on duty sets the venue's location from a phone at the venue. After that, a scan
+only counts within the chosen distance (150 m by default, plus up to 100 m for GPS error). The phone reports its
+own position, so this deters sharing the QR code but cannot stop someone who fakes their GPS.
+
 ## Accounts
 
 | Who | Signs in with | Can see and do |
 | --- | --- | --- |
 | Officer | Email | Everything, including accounts |
-| SPR | SAP ID | Their own duties; mark shortlisted candidates present in those rounds |
+| SPR | SAP ID | Every round and duty, live; where they are on duty, set the venue location and mark shortlisted candidates present |
 | Student | SAP ID | Their own rounds, and a button to scan the venue QR |
 
 Someone who is both a student and an SPR switches between the two from the menu at the top right.

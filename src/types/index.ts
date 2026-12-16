@@ -90,7 +90,11 @@ export interface Round {
   capacity: number;
   qrToken: string;
   qrExpiresAt: string;
+  /** When on, a scan only counts within `geoRadius` metres of the venue. */
   geoFenceEnabled: boolean;
+  latitude?: number;
+  longitude?: number;
+  geoRadius?: number;
   status: 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED';
   assignedSprIds: string[];
   sprsNeeded?: number;
@@ -151,6 +155,8 @@ export interface SPRDutyAssignment {
   role: string;
   status: 'ASSIGNED' | 'PENDING' | 'ACCEPTED' | 'SWAP_REQUESTED' | 'COMPLETED';
   assignedAt: string;
+  /** The rotation cycle this duty counts towards. */
+  cycleId?: number;
 }
 
 export interface Offer {

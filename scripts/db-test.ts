@@ -12,6 +12,8 @@ import { GET, POST } from '../api/state.js';
 import { inviteOfficer } from '../server/auth.js';
 import { db } from '../server/db.js';
 import { diff, type PortalData } from '../src/lib/sync.js';
+import type { Round, SPR, SPRCycle, SPRDutyAssignment } from '../src/types/index.js';
+import { pickSprs, releaseDuties } from '../src/utils/sprAllocationEngine.js';
 
 const host = new URL(process.env.POSTGRES_URL ?? 'postgres://unset').hostname;
 assert.ok(host === 'localhost' || host === '127.0.0.1', 'Refusing to run: POSTGRES_URL must be a local database');
@@ -194,16 +196,24 @@ test('a student sees only their own rounds and cannot change anything', async ()
   for (const operations of refused) assert.equal((await post(operations, student, 'STUDENT')).status, 400);
 });
 
-test('an SPR sees only rounds they are on duty for, and marks only shortlisted candidates there', async () => {
+test('an SPR can follow every round, but sees and marks candidates only where they are on duty', async () => {
   const spr = await activate(inviteFor('59002003'));
   const all = (await load()).data;
   const { data } = await load(spr, 'SPR');
   const mine = new Set(all.dutyAssignments.filter((d) => d.sprId === 'spr-3').map((d) => d.roundId));
   assert.ok(mine.size > 0 && data.rounds.length > 0);
-  assert.ok(data.rounds.every((r) => mine.has(r.id) && r.qrToken === undefined));
+  assert.ok(data.rounds.length === all.rounds.length && data.rounds.every((r) => r.qrToken === undefined));
   assert.ok(data.roundStudents.every((r) => mine.has(r.roundId) && !r.scanToken && !r.phone && !r.email));
-  assert.deepEqual(data.sprs.map((s) => s.id), ['spr-3']);
+  assert.ok(data.sprs.length === all.sprs.length && data.sprs.every((s) => !s.phone && !s.email));
   assert.equal(data.students.length + data.offers.length + data.companies.length, 0);
+
+  const setPlace = (round: string, latitude: unknown) => post([{ type: 'venueLocation', roundId: round, latitude, longitude: 78 }], spr, 'SPR');
+  const dutyRound = data.rounds.find((r) => mine.has(r.id))!.id;
+  assert.equal((await setPlace(dutyRound, 30.4)).status, 200);
+  const placed = (await load()).data.rounds.find((r) => r.id === dutyRound)!;
+  assert.deepEqual([placed.latitude, placed.longitude, placed.geoFenceEnabled], [30.4, 78, true]);
+  assert.equal((await setPlace(dutyRound, 'x')).status, 400);
+  assert.equal((await setPlace(all.rounds.find((r) => !mine.has(r.id))!.id, 30.4)).status, 400);
 
   const otherRound = all.rounds.find((r) => !mine.has(r.id))!;
   const mark = (round: string, sapId: string) => post([{ type: 'attendance', record: { roundId: round, sapId } }], spr, 'SPR');
@@ -222,11 +232,11 @@ test('attendance links need the right QR code and count once', async () => {
   const id = `scan-round-${stamp}`;
   const token = `private-link-secret-${stamp}`;
   await post([{ type: 'changes', tables: {
-    rounds: { insert: [{ ...base.rounds[0], id, qrToken: 'the-venue-qr', attendedCount: 0 }] },
+    rounds: { insert: [{ ...base.rounds[0], id, qrToken: 'the-venue-qr', attendedCount: 0, geoFenceEnabled: false }] },
     roundStudents: { insert: [{ roundId: id, studentId: 'x', sapId: 'x', studentName: 'X', shortlistStatus: 'SHORTLISTED', attendanceStatus: 'PENDING', scanToken: token }] },
   } }]);
   const submit = (body: object) => call(scanApi, '/api/scan', '', body);
-  assert.deepEqual(Object.keys((await (await submit({ token })).json()) as object).sort(), ['companyName', 'present', 'roundName', 'sapId', 'studentName']);
+  assert.deepEqual(Object.keys((await (await submit({ token })).json()) as object).sort(), ['companyName', 'needsLocation', 'present', 'roundName', 'sapId', 'studentName']);
   for (const body of [{ token: 'x' }, { token: null }, { token: { a: 1 } }, { token, qr: 'wrong-code' }, { token, qr: '' }, { token, qr: null }]) {
     assert.equal((await submit(body)).status, 400, JSON.stringify(body));
   }
@@ -234,6 +244,62 @@ test('attendance links need the right QR code and count once', async () => {
   assert.ok(scans.every((r) => r.status === 200));
   assert.equal((await load()).data.rounds.find((r) => r.id === id)!.attendedCount, 1);
   await post([{ type: 'changes', tables: { rounds: { delete: [[id]] } } }]);
+});
+
+test('with the location check on, only phones near the venue count', async () => {
+  const base = (await load()).data;
+  const id = `geo-round-${stamp}`;
+  const fence = { geoFenceEnabled: true, latitude: 30.4, longitude: 78, geoRadius: 150 };
+  const token = (n: number) => `geo-private-link-${stamp}-${n}`;
+  await post([{ type: 'changes', tables: {
+    rounds: { insert: [{ ...base.rounds[0], id, qrToken: 'geo-qr', attendedCount: 0, ...fence }] },
+    roundStudents: { insert: [1, 2].map((n) => ({ roundId: id, studentId: `${n}`, sapId: `${n}`, studentName: 'X', shortlistStatus: 'SHORTLISTED', attendanceStatus: 'PENDING', scanToken: token(n) })) },
+  } }]);
+  const submit = (n: number, location?: unknown) => call(scanApi, '/api/scan', '', { token: token(n), qr: 'geo-qr', location });
+  const north = (metres: number) => 30.4 + metres / 111195;
+
+  for (const location of [undefined, null, 'here', { latitude: '30.4', longitude: 78 }, { latitude: 999, longitude: 78, accuracy: 1 }]) {
+    assert.equal((await submit(1, location)).status, 400, JSON.stringify(location));
+  }
+  assert.equal((await submit(1, { latitude: north(300), longitude: 78, accuracy: 20 })).status, 400);
+  const far = await submit(1, { latitude: north(5000), longitude: 78, accuracy: 1e9 });
+  assert.match(((await far.json()) as { error: string }).error, /5\.0 km from the venue/);
+  assert.equal((await submit(1, { latitude: north(40), longitude: 78, accuracy: 10 })).status, 200);
+  assert.equal((await submit(2, { latitude: north(200), longitude: 78, accuracy: 60 })).status, 200);
+  const marked = (await load()).data.roundStudents.find((r) => r.roundId === id && r.sapId === '1')!;
+  assert.equal(marked.markedBy, 'QR scan, 40 m from venue');
+  await post([{ type: 'changes', tables: { rounds: { delete: [[id]] } } }]);
+});
+
+test('SPR rotation: nobody repeats until everyone has had a duty', () => {
+  const people = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `s${i}`, totalDuties: 0, usedInCurrentCycle: false }) as SPR);
+  const start = { id: 1, startedAt: '', totalSprsInPool: 0, usedSprCount: 0, status: 'OPEN' } as SPRCycle;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    let state = { sprs: people(7), cycle: start };
+    const order: string[] = [];
+    for (let day = 10; day < 40; day++) {
+      const result = pickSprs({ id: `r${day}`, date: `2027-01-${day}`, startTime: '09:00', endTime: '17:00' }, 3, state.sprs, state.cycle, []);
+      assert.equal(new Set(result.picked.map((p) => p.id)).size, 3);
+      order.push(...result.picked.map((p) => p.id));
+      const counts = result.sprs.map((s) => s.totalDuties);
+      assert.ok(Math.max(...counts) - Math.min(...counts) <= 1, counts.join());
+      state = result;
+    }
+    assert.equal(order.length, 90);
+  }
+
+  // The last person due is busy: leave the place open instead of giving anyone a second duty.
+  const sprs = people(3).map((s, i) => ({ ...s, usedInCurrentCycle: i > 0 }));
+  const slot = { id: 'new', date: '2027-01-01', startTime: '09:00', endTime: '12:00' };
+  const clash = { ...slot, id: 'old', startTime: '11:00', endTime: '13:00', assignedSprIds: ['s0'] } as Round;
+  assert.equal(pickSprs(slot, 1, sprs, start, [clash]).picked.length, 0);
+  assert.equal(pickSprs(slot, 1, sprs, start, [{ ...clash, startTime: '12:00' }]).picked[0].id, 's0');
+
+  // Cancelling gives the turn back.
+  const one = pickSprs(slot, 1, people(3), start, []);
+  const duty = { id: 'd', sprId: one.picked[0].id, cycleId: 1 } as SPRDutyAssignment;
+  const back = releaseDuties(one.sprs, [duty], [], one.cycle);
+  assert.ok(back.every((s) => s.totalDuties === 0 && !s.usedInCurrentCycle));
 });
 
 test('the audit log records who was really signed in', async () => {
