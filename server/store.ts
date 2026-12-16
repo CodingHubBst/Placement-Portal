@@ -12,9 +12,12 @@ export function connect(url = process.env.POSTGRES_URL || process.env.DATABASE_U
   if (!url) throw new Error('POSTGRES_URL is not set');
   const { hostname } = new URL(url);
   const local = hostname === 'localhost' || hostname === '127.0.0.1';
-  // prepare: false is required by Supabase's transaction-mode pooler.
+  // Supabase's transaction-mode pooler supports neither prepared statements nor several
+  // queries in flight on one connection; with pipelining on, replies get lost and requests hang.
   return postgres(url, {
     prepare: false,
+    max_pipeline: 1,
+    fetch_types: false,
     max: 3,
     idle_timeout: 20,
     connect_timeout: 15,
