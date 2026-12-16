@@ -8,7 +8,8 @@ import { isLocationCheckOn, venuesOf } from '../utils/venues';
 
 const cardClass = 'bg-white p-6 rounded-3xl border border-slate-100 shadow-sm space-y-3 text-sm';
 const linkClass = 'text-xs font-bold text-amber-800 underline cursor-pointer disabled:opacity-60';
-const RADII = [50, 100, 150, 300, 500];
+const RADII = [50, 100, 150, 300, 500, 1000, 2000, 3000];
+const showDistance = (metres: number) => (metres >= 1000 ? `${metres / 1000} km` : `${metres} m`);
 
 /** Who is on duty for a round, and where; officers can change it by hand. */
 export const DutyPanel: React.FC<{ round: Round }> = ({ round }) => {
@@ -104,7 +105,7 @@ export const VenueLocation: React.FC<{ round: Round; venues?: string[] }> = ({ r
       <div className="flex items-center gap-2 font-extrabold text-slate-900"><MapPin className="w-4 h-4" /> Location check: {isOn ? 'on' : 'off'}</div>
       <p className="text-xs text-slate-600">
         {isOn
-          ? `Candidates must be within ${round.geoRadius ?? 150} m of ${severalVenues ? 'one of the venues' : 'the venue'} to mark attendance.`
+          ? `Candidates must be within ${showDistance(round.geoRadius ?? 150)} of ${severalVenues ? 'one of the venues' : 'the venue'} to mark attendance.`
           : round.geoFenceEnabled && missing.length > 0
             ? `It starts once every venue has a location. Still missing: ${missing.join('; ')}.`
             : 'When you are at the venue, set its location here. Candidates will then need to be nearby to mark attendance.'}
@@ -119,7 +120,7 @@ export const VenueLocation: React.FC<{ round: Round; venues?: string[] }> = ({ r
       {isOfficer && round.geoFenceEnabled && (
         <div className="flex flex-wrap items-center gap-3">
           <select aria-label="Allowed distance" value={round.geoRadius ?? 150} onChange={(e) => setLocationCheck(round.id, { geoRadius: Number(e.target.value) })} className="border border-slate-200 rounded-lg p-1 text-xs font-bold">
-            {RADII.map((r) => <option key={r} value={r}>{r} m</option>)}
+            {RADII.map((r) => <option key={r} value={r}>{showDistance(r)}</option>)}
           </select>
           <button onClick={() => { setLocationCheck(round.id, { geoFenceEnabled: false }); setStatus(null); }} className={linkClass}>Turn off</button>
         </div>
