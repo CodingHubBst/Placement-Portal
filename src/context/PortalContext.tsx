@@ -467,9 +467,10 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     const targetRound = rounds.find((r) => r.id === roundId);
     const companyName = targetRound?.companyName || 'Company';
 
+    const listed = new Map(roundStudents.filter((rs) => rs.roundId === roundId).map((rs) => [rs.sapId, rs]));
     const newRoundStudents: RoundStudent[] = shortlistedStudents.map((st, i) => {
       // Uploading a list again keeps attendance already taken and links already sent.
-      const existing = roundStudents.find((rs) => rs.roundId === roundId && rs.sapId === st.sapId);
+      const existing = listed.get(st.sapId);
       return {
       roundId,
       studentId: st.id,

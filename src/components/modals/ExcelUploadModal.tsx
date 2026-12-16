@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { usePortal } from '../../context/PortalContext';
 import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, ArrowRight, Sparkles } from 'lucide-react';
 import { parseShortlistExcel, FuzzyParseResult } from '../../utils/excelUtils';
 import { Student } from '../../types';
+import { afterPaint } from '../../utils/afterPaint';
 
 interface ExcelUploadModalProps {
   isOpen: boolean;
@@ -19,24 +20,36 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
   const [parseResult, setParseResult] = useState<FuzzyParseResult | null>(null);
   const [fileName, setFileName] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
 
     setFileName(file.name);
+    setError(null);
     setIsProcessing(true);
-
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      const buffer = evt.target?.result as ArrayBuffer;
+    try {
+      const buffer = await file.arrayBuffer();
+      await new Promise<void>((resolve) => afterPaint(resolve));
       const result = parseShortlistExcel(buffer, students);
-      setParseResult(result);
+      // Saving an empty list would remove everyone already on the shortlist.
+      if (result.matchedStudents.length + result.unmatchedRows.length === 0) {
+        setError(`No candidates found in ${file.name}. Check that it is the shortlist, with a heading row and one candidate per row.`);
+      } else {
+        setParseResult(result);
+      }
+    } catch {
+      setError(`Could not read ${file.name}. Check that it is an Excel or CSV file and try again.`);
+    } finally {
       setIsProcessing(false);
-    };
-    reader.readAsArrayBuffer(file);
+      input.value = ''; // so the same file can be chosen again
+    }
   };
 
   const getValidStudentsFromParse = () => {
@@ -67,20 +80,19 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
   };
 
   const handleResolveAndProceed = () => {
-    if (!parseResult) return;
-
-    const { createdStudents, allValid } = getValidStudentsFromParse();
-
-    if (createdStudents.length > 0) {
-      resolveUnknownSapIds(createdStudents);
-    }
-
-    setParseResult(null);
-    onShortlistValidated(allValid);
+    if (!parseResult || isSaving) return;
+    setIsSaving(true);
+    afterPaint(() => {
+      const { createdStudents, allValid } = getValidStudentsFromParse();
+      if (createdStudents.length > 0) resolveUnknownSapIds(createdStudents);
+      setParseResult(null);
+      setIsSaving(false);
+      onShortlistValidated(allValid);
+    });
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 select-none">
+    <div className="fixed inset-0 bg-slate-950/60 flex items-center justify-center p-4 z-50 select-none">
       <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl space-y-6 border border-slate-100 animate-in fade-in zoom-in-95 duration-150">
         <div className="flex items-center justify-between border-b border-slate-100 pb-4">
           <div className="flex items-center space-x-3">
@@ -102,7 +114,7 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
 
         {!parseResult ? (
           <div className="border-2 border-dashed border-slate-200 rounded-3xl p-8 text-center space-y-4 hover:border-amber-400 transition-colors bg-slate-50/50">
-            <Upload className="w-10 h-10 text-amber-500 mx-auto animate-bounce" />
+            <Upload className="w-10 h-10 text-amber-500 mx-auto" />
             <div>
               <p className="text-sm font-bold text-slate-800">
                 Drag and drop recruiter shortlist file (.xlsx, .csv)
@@ -112,10 +124,15 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
               </p>
             </div>
 
-            <label className="inline-flex items-center space-x-2 bg-[#0B132B] hover:bg-slate-800 text-white text-xs font-bold px-5 py-2.5 rounded-xl shadow-sm cursor-pointer transition-all">
-              <span>Browse Recruiter File</span>
-              <input type="file" accept=".xlsx, .xls, .csv" onChange={handleFileUpload} className="hidden" />
-            </label>
+            <button
+              disabled={isProcessing}
+              onClick={() => afterPaint(() => fileInput.current?.click())}
+              className="inline-flex items-center bg-[#0B132B] hover:bg-slate-800 text-white text-xs font-bold px-5 py-2.5 rounded-xl shadow-sm cursor-pointer disabled:opacity-60"
+            >
+              {isProcessing ? 'Reading the file…' : 'Browse Recruiter File'}
+            </button>
+            <input ref={fileInput} type="file" accept=".xlsx, .xls, .csv" onChange={(e) => void handleFileUpload(e)} className="hidden" />
+            {error && <p role="alert" className="text-xs font-bold text-rose-700">{error}</p>}
           </div>
         ) : (
           <div className="space-y-4">
@@ -174,10 +191,11 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
                   Upload Different File
                 </button>
                 <button
+                  disabled={isSaving}
                   onClick={handleResolveAndProceed}
-                  className="inline-flex items-center space-x-2 bg-[#0B132B] hover:bg-slate-800 text-white text-xs font-bold px-5 py-2.5 rounded-xl shadow-md transition-all cursor-pointer"
+                  className="disabled:opacity-60 inline-flex items-center space-x-2 bg-[#0B132B] hover:bg-slate-800 text-white text-xs font-bold px-5 py-2.5 rounded-xl shadow-md transition-all cursor-pointer"
                 >
-                  <span>Save shortlist</span>
+                  <span>{isSaving ? 'Saving…' : 'Save shortlist'}</span>
                   <ArrowRight className="w-4 h-4 text-amber-400" />
                 </button>
               </div>
