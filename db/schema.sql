@@ -226,3 +226,9 @@ alter table rounds add column if not exists longitude double precision;
 alter table rounds add column if not exists geo_radius integer;
 -- Which rotation cycle a duty counts towards.
 alter table duty_assignments add column if not exists cycle_id integer;
+-- A round can have several venues, each with its own location: {"venue name": {"latitude", "longitude"}}.
+-- Replaces rounds.latitude and rounds.longitude, which are no longer used.
+alter table rounds add column if not exists venue_locations jsonb;
+update rounds set venue_locations = jsonb_build_object(venue, jsonb_build_object('latitude', latitude, 'longitude', longitude)),
+  latitude = null, longitude = null
+  where latitude is not null and longitude is not null and venue_locations is null;

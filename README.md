@@ -35,8 +35,8 @@ for an officer to fill by hand. Cancelling a duty gives the SPR their turn back.
 
 ## Location check
 
-Off until an officer or the SPR on duty sets the venue's location from a phone at the venue. After that, a scan
-only counts within the chosen distance (150 m by default, plus up to 100 m for GPS error). The phone reports its
+Off until an officer or the SPR on duty sets the location of every venue of the round, from a phone at that venue.
+After that, a scan only counts within the chosen distance of one of them (150 m by default, plus up to 100 m for GPS error). The phone reports its
 own position, so this deters sharing the QR code but cannot stop someone who fakes their GPS.
 
 ## Accounts

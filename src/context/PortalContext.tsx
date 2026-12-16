@@ -17,6 +17,7 @@ import {
   diff, fetchState, sendOperations,
   type Operation, type PortalData, type PortalSnapshot,
 } from '../lib/sync';
+import { emptiestVenue, joinVenues, spreadDuties, venuesOf } from '../utils/venues';
 import { RejectedError, type SignedInUser } from '../lib/api';
 
 const isPresent = (rs: RoundStudent) => rs.attendanceStatus === 'PRESENT' || rs.attendanceStatus === 'MANUALLY_MARKED';
@@ -27,7 +28,7 @@ const RETRY_DELAY_MS = 3000;
 /** What the officer fills in for one round. */
 export interface RoundDraft {
   name: string;
-  venue: string;
+  venues: string[];
   date: string;
   startTime: string;
   endTime: string;
@@ -66,8 +67,9 @@ interface PortalContextType {
   createRound: (companyId: string, draft: RoundDraft) => string;
   updateRound: (roundId: string, draft: RoundDraft) => void;
   deleteRound: (roundId: string) => void;
-  /** Turns the attendance distance check on, or off with null. SPRs can only turn it on. */
-  setVenueLocation: (roundId: string, location: { latitude: number; longitude: number; radius?: number } | null) => void;
+  /** Saves where a venue is and turns the attendance distance check on. */
+  setVenueLocation: (roundId: string, venue: string, location: { latitude: number; longitude: number }) => void;
+  setLocationCheck: (roundId: string, changes: { geoFenceEnabled?: boolean; geoRadius?: number }) => void;
   /** Returns the round's new roster, including each candidate's attendance link secret. */
   uploadShortlistForRound: (roundId: string, shortlistedStudents: Student[]) => RoundStudent[];
   markAttendance: (roundId: string, sapId: string, method?: string, candidateName?: string) => { success: boolean; message: string };
@@ -76,6 +78,7 @@ interface PortalContextType {
   addRandomSpr: (roundId: string) => boolean;
   addSprToRound: (roundId: string, sprId: string) => void;
   removeSprFromRound: (roundId: string, sprId: string) => void;
+  moveSprToVenue: (roundId: string, sprId: string, venue: string) => void;
   /** Adds new names; for a name already on the list, fills in the SAP ID instead. */
   addSprs: (people: { name: string; sapId: string }[]) => void;
   updateSpr: (id: string, changes: { name: string; sapId: string }) => void;
@@ -284,7 +287,7 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     setAuditLogs((prev) => [newLog, ...prev]);
   };
 
-  const makeDuty = (round: Round, spr: SPR, cycleId: number): SPRDutyAssignment => ({
+  const makeDuty = (round: Round, spr: SPR, cycleId: number, venue: string): SPRDutyAssignment => ({
     id: `duty-${crypto.randomUUID()}`,
     roundId: round.id,
     sprId: spr.id,
@@ -293,7 +296,7 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     roundName: round.name,
     date: round.date,
     timeWindow: `${round.startTime} - ${round.endTime}`,
-    venue: round.venue,
+    venue,
     role: 'SPR Duty',
     status: 'ASSIGNED',
     assignedAt: new Date().toISOString(),
@@ -306,7 +309,7 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     const duties: SPRDutyAssignment[] = [];
     let rotation = { sprs, cycle: sprCycle };
 
-    drafts.forEach((draft, i) => {
+    drafts.forEach(({ venues, ...draft }, i) => {
       const id = `rnd-${crypto.randomUUID()}`;
       const picks = pickSprs({ id, ...draft }, draft.sprsNeeded, rotation.sprs, rotation.cycle, [...rounds, ...created]);
       rotation = picks;
@@ -317,6 +320,7 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
         companyName: company.name,
         roundNumber: firstNumber + i,
         ...draft,
+        venue: joinVenues(venues),
         type: 'TECHNICAL_INTERVIEW',
         mode: 'ON_CAMPUS',
         capacity: 0,
@@ -330,9 +334,9 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
         absentCount: 0,
       };
       created.push(round);
-      for (const { id: sprId, cycleId } of picks.picked) {
-        duties.push(makeDuty(round, sprs.find((s) => s.id === sprId)!, cycleId));
-      }
+      picks.picked.forEach(({ id: sprId, cycleId }, n) => {
+        duties.push(makeDuty(round, sprs.find((s) => s.id === sprId)!, cycleId, venues[n % venues.length]));
+      });
     });
 
     setRounds((prev) => [...created, ...prev]);
@@ -370,12 +374,24 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     return round.id;
   };
 
-  const updateRound = (roundId: string, draft: RoundDraft) => {
-    setRounds((prev) => prev.map((r) => (r.id === roundId ? { ...r, ...draft } : r)));
+  const updateRound = (roundId: string, { venues, ...draft }: RoundDraft) => {
+    const round = rounds.find((r) => r.id === roundId);
+    if (!round) return;
+    const before = venuesOf(round);
+    const venuesChanged = round.venue !== joinVenues(venues);
+    // Same number of venues: a name that is gone was renamed, so its SPRs stay together.
+    const renamed = (venue: string) => {
+      const i = before.indexOf(venue);
+      return before.length === venues.length && i >= 0 && !venues.includes(venue) ? venues[i] : venue;
+    };
+    const duties = dutyAssignments.filter((d) => d.roundId === roundId).map((d) => ({ ...d, venue: renamed(d.venue) }));
+    const placed = new Map((venuesChanged ? spreadDuties(duties, venues) : duties).map((d) => [d.id, d.venue]));
+
+    setRounds((prev) => prev.map((r) => (r.id === roundId ? { ...r, ...draft, venue: joinVenues(venues) } : r)));
     setDutyAssignments((prev) =>
       prev.map((d) =>
         d.roundId === roundId
-          ? { ...d, roundName: draft.name, date: draft.date, timeWindow: `${draft.startTime} - ${draft.endTime}`, venue: draft.venue }
+          ? { ...d, roundName: draft.name, date: draft.date, timeWindow: `${draft.startTime} - ${draft.endTime}`, venue: placed.get(d.id) ?? d.venue }
           : d
       )
     );
@@ -414,17 +430,21 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     addAuditLog('DELETE_COMPANY', `Deleted ${name} and its rounds.`);
   };
 
-  const setVenueLocation = (roundId: string, location: { latitude: number; longitude: number; radius?: number } | null) => {
+  const setVenueLocation = (roundId: string, venue: string, { latitude, longitude }: { latitude: number; longitude: number }) => {
     setRounds((prev) =>
-      prev.map((r) => {
-        if (r.id !== roundId) return r;
-        if (!location) return { ...r, geoFenceEnabled: false };
-        const { latitude, longitude, radius } = location;
-        return { ...r, geoFenceEnabled: true, latitude, longitude, geoRadius: radius ?? r.geoRadius ?? 150 };
-      })
+      prev.map((r) =>
+        r.id === roundId
+          ? { ...r, geoFenceEnabled: true, venueLocations: { ...r.venueLocations, [venue]: { latitude, longitude } } }
+          : r
+      )
     );
-    if (isOfficer) addAuditLog('VENUE_LOCATION', `${location ? 'Set' : 'Turned off'} the location check for round ${roundId}.`);
-    else if (location) enqueue({ type: 'venueLocation', roundId, latitude: location.latitude, longitude: location.longitude });
+    if (isOfficer) addAuditLog('VENUE_LOCATION', `Set the location of ${venue}.`);
+    else enqueue({ type: 'venueLocation', roundId, venue, latitude, longitude });
+  };
+
+  const setLocationCheck = (roundId: string, changes: { geoFenceEnabled?: boolean; geoRadius?: number }) => {
+    setRounds((prev) => prev.map((r) => (r.id === roundId ? { ...r, ...changes } : r)));
+    addAuditLog('LOCATION_CHECK', `Changed the location check for round ${roundId}: ${JSON.stringify(changes)}.`);
   };
 
   const uploadShortlistForRound = (roundId: string, shortlistedStudents: Student[]) => {
@@ -552,13 +572,13 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
               ...rs,
               attendanceStatus: status === 'PRESENT' ? 'MANUALLY_MARKED' : 'ABSENT',
               attendanceTime: status === 'PRESENT' ? nowTime : undefined,
-              markedBy: `MANUAL_OVERRIDE: ${reason}`,
+              markedBy: `Marked by ${user.name}${reason && `: ${reason}`}`,
             }
           : rs
       )
     );
 
-    addAuditLog('MANUAL_ATTENDANCE_OVERRIDE', `Manual override set to ${status} for SAP ${sapId}. Reason: ${reason}`);
+    addAuditLog('MANUAL_ATTENDANCE_OVERRIDE', `Manual override set to ${status} for SAP ${sapId}.${reason && ` Reason: ${reason}`}`);
   };
 
   const putOnDuty = (round: Round, sprIds: string[], duties: SPRDutyAssignment[]) => {
@@ -566,6 +586,8 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     setDutyAssignments((prev) => [...duties, ...prev]);
     addAuditLog('SPR_ALLOCATED', `Put ${duties.map((d) => d.sprName).join(', ')} on duty for ${round.companyName} ${round.name}.`);
   };
+
+  const nextVenue = (round: Round) => emptiestVenue(venuesOf(round), dutyAssignments.filter((d) => d.roundId === round.id));
 
   const addRandomSpr = (roundId: string) => {
     const round = rounds.find((r) => r.id === roundId);
@@ -577,7 +599,7 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     putOnDuty(
       round,
       result.picked.map((p) => p.id),
-      result.picked.map((p) => makeDuty(round, sprs.find((s) => s.id === p.id)!, p.cycleId))
+      result.picked.map((p) => makeDuty(round, sprs.find((s) => s.id === p.id)!, p.cycleId, nextVenue(round)))
     );
     return true;
   };
@@ -589,7 +611,7 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     const nextSprs = sprs.map((s) => (s.id === sprId ? { ...s, totalDuties: s.totalDuties + 1, usedInCurrentCycle: true } : s));
     setSprs(nextSprs);
     setSprCycle((prev) => countCycle(prev, nextSprs));
-    putOnDuty(round, [sprId], [makeDuty(round, spr, sprCycle.id)]);
+    putOnDuty(round, [sprId], [makeDuty(round, spr, sprCycle.id, nextVenue(round))]);
   };
 
   const removeSprFromRound = (roundId: string, sprId: string) => {
@@ -599,6 +621,11 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     );
     cancelDuties((d) => d.roundId === roundId && d.sprId === sprId);
     addAuditLog('SPR_REMOVED', `Took ${name} off duty for round ${roundId}.`);
+  };
+
+  const moveSprToVenue = (roundId: string, sprId: string, venue: string) => {
+    setDutyAssignments((prev) => prev.map((d) => (d.roundId === roundId && d.sprId === sprId ? { ...d, venue } : d)));
+    addAuditLog('SPR_MOVED', `Moved ${sprs.find((s) => s.id === sprId)?.name ?? sprId} to ${venue}.`);
   };
 
   const addSprs = (people: { name: string; sapId: string }[]) => {
@@ -684,12 +711,14 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
         updateRound,
         deleteRound,
         setVenueLocation,
+        setLocationCheck,
         uploadShortlistForRound,
         markAttendance,
         manualAttendanceOverride,
         addRandomSpr,
         addSprToRound,
         removeSprFromRound,
+        moveSprToVenue,
         addSprs,
         updateSpr,
         deleteSpr,

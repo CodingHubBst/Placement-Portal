@@ -45,8 +45,9 @@ export const TABLES = {
     key: ['id'],
     fields: {
       ...values(`id driveId companyId companyName roundNumber name type mode date startTime endTime venue
-        capacity qrToken qrExpiresAt geoFenceEnabled latitude longitude geoRadius status sprsNeeded totalShortlisted attendedCount absentCount`),
+        capacity qrToken qrExpiresAt geoFenceEnabled geoRadius status sprsNeeded totalShortlisted attendedCount absentCount`),
       assignedSprIds: 'json',
+      venueLocations: 'json',
     },
   },
   roundStudents: {

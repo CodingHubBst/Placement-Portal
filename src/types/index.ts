@@ -86,14 +86,15 @@ export interface Round {
   date: string; // YYYY-MM-DD
   startTime: string; // HH:MM
   endTime: string; // HH:MM
-  venue: string; // e.g. "Block A - Lab 3"
+  /** One or more venues as a single text; use the helpers in utils/venues. */
+  venue: string;
   capacity: number;
   qrToken: string;
   qrExpiresAt: string;
-  /** When on, a scan only counts within `geoRadius` metres of the venue. */
+  /** When on, a scan only counts within `geoRadius` metres of one of the venues. */
   geoFenceEnabled: boolean;
-  latitude?: number;
-  longitude?: number;
+  /** By venue name. */
+  venueLocations?: Record<string, { latitude: number; longitude: number }>;
   geoRadius?: number;
   status: 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED';
   assignedSprIds: string[];

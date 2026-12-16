@@ -163,49 +163,6 @@ export function parseShortlistExcel(
   };
 }
 
-export function exportRosterExcel(
-  companyName: string,
-  roundName: string,
-  roundStudents: RoundStudent[],
-  type: 'STANDARD' | 'PANEL' | 'NO_SHOW' | 'RECRUITER' = 'STANDARD',
-  format: 'xlsx' | 'csv' = 'xlsx'
-) {
-  let filtered = [...roundStudents];
-
-  if (type === 'NO_SHOW') {
-    filtered = filtered.filter((s) => s.attendanceStatus === 'ABSENT' || s.attendanceStatus === 'PENDING');
-  }
-
-  const exportData = filtered.map((s, index) => {
-    const base: any = {
-      'S.No': index + 1,
-      'SAP / Candidate ID': s.sapId,
-      'Student Name': s.studentName,
-      'Branch': s.branch,
-      'Phone': s.phone,
-    };
-
-    if (type !== 'RECRUITER') {
-      base['Email'] = s.email;
-      base['Shortlist Status'] = s.shortlistStatus;
-      base['Attendance Link'] = generateCandidateAttendanceLink(s.scanToken);
-      base['Attendance Status'] = s.attendanceStatus === 'PRESENT' || s.attendanceStatus === 'MANUALLY_MARKED' ? 'PRESENT' : 'ABSENT';
-      base['Attendance Time'] = s.attendanceTime || '--';
-      base['Marked By'] = s.markedBy || '--';
-    }
-
-    return base;
-  });
-
-  const worksheet = XLSX.utils.json_to_sheet(exportData);
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, `${roundName.slice(0, 20)} Roster`);
-
-  const ext = format === 'csv' ? 'csv' : 'xlsx';
-  const fileName = `UPES_${companyName.replace(/\s+/g, '_')}_${roundName.replace(/\s+/g, '_')}_Roster.${ext}`;
-  XLSX.writeFile(workbook, fileName, { bookType: ext as any });
-}
-
 export function exportAnnotatedAttendanceExcel(
   companyName: string,
   roundName: string,

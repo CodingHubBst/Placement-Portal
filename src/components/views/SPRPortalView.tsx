@@ -93,7 +93,7 @@ export const SPRPortalView: React.FC = () => {
                   </div>
                 </div>
 
-                {round && !isDone && <VenueLocation round={round} />}
+                {round && !isDone && <VenueLocation round={round} venues={[duty.venue]} />}
               </div>
               );
             })}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { usePortal } from '../../context/PortalContext';
 import type { Round } from '../../types';
+import { venuesOf } from '../../utils/venues';
 import { RoundFields, cleanRound, emptyRound, hasBadTimes, inputClass, labelClass } from '../RoundFields';
 
 /** Adds a round to a company, or edits `round`. */
@@ -10,7 +11,7 @@ export const RoundModal: React.FC<{ round?: Round; onClose: () => void; onSaved:
   const [companyId, setCompanyId] = useState(round?.companyId ?? companies[0]?.id ?? '');
   const [draft, setDraft] = useState(() =>
     round
-      ? { name: round.name, venue: round.venue, date: round.date, startTime: round.startTime, endTime: round.endTime, sprsNeeded: round.sprsNeeded ?? round.assignedSprIds.length }
+      ? { name: round.name, venues: venuesOf(round), date: round.date, startTime: round.startTime, endTime: round.endTime, sprsNeeded: round.sprsNeeded ?? round.assignedSprIds.length }
       : emptyRound(nextNumber(companyId))
   );
 

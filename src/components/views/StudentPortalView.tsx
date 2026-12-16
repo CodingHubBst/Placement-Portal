@@ -1,5 +1,6 @@
 import React from 'react';
 import { usePortal } from '../../context/PortalContext';
+import { showVenues } from '../../utils/venues';
 import { QrCode, Calendar, MapPin } from 'lucide-react';
 import { generateCandidateAttendanceLink } from '../../utils/excelUtils';
 
@@ -33,7 +34,7 @@ export const StudentPortalView: React.FC = () => {
             </div>
             <div className="text-sm text-slate-600 space-y-1">
               <div className="flex items-center gap-2"><Calendar className="w-4 h-4 text-slate-400" /> {round.date}, {round.startTime} to {round.endTime}</div>
-              <div className="flex items-center gap-2"><MapPin className="w-4 h-4 text-slate-400" /> {round.venue}</div>
+              <div className="flex items-center gap-2"><MapPin className="w-4 h-4 text-slate-400" /> {showVenues(round)}</div>
             </div>
             {!isMarked && rs.scanToken && (
               <a href={generateCandidateAttendanceLink(rs.scanToken)} className="w-full bg-[#0B132B] hover:bg-slate-800 text-white font-bold text-sm py-2.5 rounded-xl inline-flex items-center justify-center gap-2">

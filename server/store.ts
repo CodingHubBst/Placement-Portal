@@ -32,7 +32,7 @@ function visibleTo(sql: Sql, role: Role, sapId: string | null): Partial<Record<T
     // Without qrToken: a student has to be at the venue to scan it.
     rounds: {
       where: sql`id in (select round_id from round_students where sap_id = ${sapId})`,
-      hide: ['qrToken', 'assignedSprIds', 'latitude', 'longitude'],
+      hide: ['qrToken', 'assignedSprIds', 'venueLocations'],
     },
     roundStudents: { where: sql`sap_id = ${sapId}`, hide: ['markedBy'] },
   };
@@ -123,7 +123,7 @@ export interface TableChange {
 export type Operation =
   | { type: 'changes'; tables: Partial<Record<TableName, TableChange>> }
   | { type: 'attendance'; record: Row }
-  | { type: 'venueLocation'; roundId: string; latitude: number; longitude: number };
+  | { type: 'venueLocation'; roundId: string; venue: string; latitude: number; longitude: number };
 
 async function writeLog(sql: Sql, user: Pick<User, 'name'>, role: Role, action: string, details: string) {
   await insertRows(sql, 'auditLogs', [{
@@ -195,15 +195,22 @@ const isPoint = (latitude: unknown, longitude: unknown) =>
   Number.isFinite(latitude) && Number.isFinite(longitude) &&
   Math.abs(latitude as number) <= 90 && Math.abs(longitude as number) <= 180;
 
+/** Several venues are stored as one text; src/utils/venues.ts splits it the same way. */
+const venuesOf = (venue: string) => venue.split(' | ');
+
 /** The SPR standing at the venue records where it is. */
 async function setVenueLocation(sql: Sql, op: Operation & { type: 'venueLocation' }, user: User, role: Role) {
   if (typeof op.roundId !== 'string' || !isPoint(op.latitude, op.longitude)) throw new BadRequest('Invalid location');
   await requireDuty(sql, op.roundId, user);
-  const [round] = await sql`
-    update rounds set latitude = ${op.latitude}, longitude = ${op.longitude}, geo_fence_enabled = true
-    where id = ${op.roundId} returning company_name, name`;
+  const [round] = await sql`select venue, company_name, name from rounds where id = ${op.roundId}`;
   if (!round) throw new BadRequest('This round no longer exists');
-  await writeLog(sql, user, role, 'VENUE_LOCATION_SET', `Set the venue location for ${round.company_name} ${round.name}.`);
+  if (!venuesOf(round.venue).includes(op.venue)) throw new BadRequest('This venue was changed. Check the round and try again');
+  // Merged in the database, so SPRs at different venues can do this at the same time.
+  await sql`
+    update rounds set geo_fence_enabled = true,
+      venue_locations = coalesce(venue_locations, '{}'::jsonb) || ${sql.json({ [op.venue]: { latitude: op.latitude, longitude: op.longitude } })}
+    where id = ${op.roundId}`;
+  await writeLog(sql, user, role, 'VENUE_LOCATION_SET', `Set the location of ${op.venue} for ${round.company_name} ${round.name}.`);
 }
 
 async function applyAttendance(sql: Sql, record: Row, user: User, role: Role) {
@@ -252,7 +259,7 @@ async function findScan(sql: Sql, token: unknown) {
   const [row] = typeof token === 'string' && token.length >= 20
     ? await sql`
         select rs.round_id, rs.sap_id, rs.student_name, rs.attendance_status, r.qr_token, r.company_name,
-          r.geo_fence_enabled, r.latitude, r.longitude, r.geo_radius, r.name as round_name
+          r.geo_fence_enabled, r.venue, r.venue_locations, r.geo_radius, r.name as round_name
         from round_students rs join rounds r on r.id = rs.round_id where rs.scan_token = ${token}`
     : [];
   if (!row) throw new BadRequest('This attendance link is not valid');
@@ -263,7 +270,12 @@ const DEFAULT_RADIUS_M = 150;
 /** Phones indoors are often off by this much, so allow for it, but no more. */
 const MAX_ACCURACY_ALLOWANCE_M = 100;
 
-const hasFence = (row: postgres.Row) => row.geo_fence_enabled && row.latitude !== null && row.longitude !== null;
+/** The round's venues with their locations. Empty while the check is off or a venue has no location yet. */
+function fencedVenues(row: postgres.Row) {
+  if (!row.geo_fence_enabled) return [];
+  const venues = venuesOf(row.venue).map((name) => ({ name, ...row.venue_locations?.[name] }));
+  return venues.every((v) => isPoint(v.latitude, v.longitude)) ? venues : [];
+}
 
 export function distanceInMetres(lat1: number, lon1: number, lat2: number, lon2: number) {
   const rad = Math.PI / 180;
@@ -274,16 +286,20 @@ export function distanceInMetres(lat1: number, lon1: number, lat2: number, lon2:
 
 /** Throws unless the phone is at the venue. Returns a note for the attendance record. */
 function checkLocation(row: postgres.Row, location: unknown) {
-  if (!hasFence(row)) return 'QR scan';
+  const venues = fencedVenues(row);
+  if (venues.length === 0) return 'QR scan';
   const { latitude, longitude, accuracy } = (location ?? {}) as Record<string, number>;
   if (!isPoint(latitude, longitude)) throw new BadRequest('Allow location access to mark attendance for this round');
-  const distance = distanceInMetres(row.latitude, row.longitude, latitude, longitude);
+  const [nearest] = venues
+    .map((v) => ({ name: v.name, distance: distanceInMetres(v.latitude, v.longitude, latitude, longitude) }))
+    .sort((a, b) => a.distance - b.distance);
+  const { distance } = nearest;
   const allowance = Number.isFinite(accuracy) ? Math.min(Math.max(accuracy, 0), MAX_ACCURACY_ALLOWANCE_M) : 0;
   if (distance - allowance > (row.geo_radius ?? DEFAULT_RADIUS_M)) {
     const shown = distance >= 1000 ? `${(distance / 1000).toFixed(1)} km` : `${Math.round(distance)} m`;
     throw new BadRequest(`You are about ${shown} from the venue. Go to the venue and scan again`);
   }
-  return `QR scan, ${Math.round(distance)} m from venue`;
+  return `QR scan, ${Math.round(distance)} m from ${nearest.name}`;
 }
 
 const scanView = (row: postgres.Row) => ({
@@ -291,7 +307,7 @@ const scanView = (row: postgres.Row) => ({
   sapId: row.sap_id,
   companyName: row.company_name,
   roundName: row.round_name,
-  needsLocation: Boolean(hasFence(row)),
+  needsLocation: fencedVenues(row).length > 0,
   present: ['PRESENT', 'MANUALLY_MARKED'].includes(row.attendance_status),
 });
 

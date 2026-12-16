@@ -31,7 +31,7 @@ interface TableChange {
 export type Operation =
   | { type: 'changes'; tables: Partial<Record<keyof PortalData, TableChange>> }
   | { type: 'attendance'; record: RoundStudent }
-  | { type: 'venueLocation'; roundId: string; latitude: number; longitude: number };
+  | { type: 'venueLocation'; roundId: string; venue: string; latitude: number; longitude: number };
 
 const keyOf = (table: keyof PortalData, row: Row): string[] =>
   table === 'roundStudents'

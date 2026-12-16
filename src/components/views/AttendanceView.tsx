@@ -43,8 +43,8 @@ export const AttendanceView: React.FC = () => {
   ).length;
 
   const handleApplyOverride = () => {
-    if (!overrideTarget || !overrideReason) return;
-    manualAttendanceOverride(selectedRoundId, overrideTarget.sapId, overrideStatus, overrideReason);
+    if (!overrideTarget) return;
+    manualAttendanceOverride(selectedRoundId, overrideTarget.sapId, overrideStatus, overrideReason.trim());
     setOverrideTarget(null);
     setOverrideReason('');
   };
@@ -208,15 +208,17 @@ export const AttendanceView: React.FC = () => {
                         className={`px-3 py-1 rounded-full font-bold text-[10px] inline-flex items-center space-x-1 ${
                           isPresent
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-amber-50 text-amber-700 border border-amber-200'
+                            : st.attendanceStatus === 'ABSENT'
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200'
                         }`}
                       >
-                        <span>• {st.attendanceStatus}</span>
+                        <span>{isPresent ? 'Present' : st.attendanceStatus === 'ABSENT' ? 'Absent' : 'Not marked'}</span>
                         {st.attendanceTime && (
                           <span className="text-[9px] opacity-75">({st.attendanceTime})</span>
                         )}
                       </span>
-                      {isPresent && st.markedBy && <div className="text-xs text-slate-500 mt-1">{st.markedBy}</div>}
+                      {st.markedBy && <div className="text-xs text-slate-500 mt-1">{st.markedBy}</div>}
                     </td>
 
                     {/* Roster Link Column */}
@@ -241,7 +243,11 @@ export const AttendanceView: React.FC = () => {
 
                     <td className="p-3 text-right">
                       <button
-                        onClick={() => setOverrideTarget({ sapId: st.sapId, name: st.studentName })}
+                        onClick={() => {
+                          setOverrideTarget({ sapId: st.sapId, name: st.studentName });
+                          setOverrideStatus(isPresent ? 'ABSENT' : 'PRESENT');
+                          setOverrideReason('');
+                        }}
                         className="text-xs font-bold text-amber-600 hover:text-amber-800 bg-amber-50 px-3 py-1.5 rounded-xl border border-amber-200 cursor-pointer"
                       >
                         Manual Override
@@ -268,7 +274,7 @@ export const AttendanceView: React.FC = () => {
             </div>
 
             <p className="text-xs text-slate-500">
-              Manually marking attendance for <strong className="text-slate-900">{overrideTarget.name} ({overrideTarget.sapId})</strong>. This action will be logged in audit logs.
+              Manually marking attendance for <strong className="text-slate-900">{overrideTarget.name} ({overrideTarget.sapId})</strong>. The change is saved in the log under your name.
             </p>
 
             <div className="space-y-3 text-xs">
@@ -285,10 +291,9 @@ export const AttendanceView: React.FC = () => {
               </div>
 
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Mandatory Reason / Note</label>
+                <label className="font-bold text-slate-700 block mb-1">Reason (optional)</label>
                 <textarea
                   rows={3}
-                  required
                   placeholder="e.g. Student network connectivity issue at venue; verified SAP ID card physically."
                   value={overrideReason}
                   onChange={(e) => setOverrideReason(e.target.value)}
@@ -304,7 +309,7 @@ export const AttendanceView: React.FC = () => {
                   onClick={handleApplyOverride}
                   className="px-5 py-2 bg-[#0B132B] text-white font-bold rounded-xl"
                 >
-                  Confirm Override
+                  Save
                 </button>
               </div>
             </div>

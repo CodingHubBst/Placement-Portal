@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { usePortal } from '../../context/PortalContext';
+import { showVenues } from '../../utils/venues';
 import { RoundFields, cleanRound, emptyRound, hasBadTimes, inputClass, labelClass } from '../RoundFields';
 
 const MAX_ROUNDS = 10;
@@ -96,7 +97,7 @@ export const CompaniesView: React.FC = () => {
               <li key={c.id} className="flex items-start justify-between gap-3 px-5 py-4">
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-slate-900">{c.name}</div>
-                  {own.map((r) => <div key={r.id} className="text-xs text-slate-600 mt-1">{r.name}: {r.venue}, {r.date}</div>)}
+                  {own.map((r) => <div key={r.id} className="text-xs text-slate-600 mt-1">{r.name}: {showVenues(r)}, {r.date}</div>)}
                 </div>
                 <button aria-label={`Remove ${c.name}`} onClick={() => remove(c.id, c.name, own.length)} className="p-2 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-xl cursor-pointer">
                   <Trash2 className="w-4 h-4" />
