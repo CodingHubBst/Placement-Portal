@@ -136,15 +136,18 @@ export const VenueLocation: React.FC<{ round: Round; venues?: string[] }> = ({ r
 export const VenueWifi: React.FC<{ round: Round }> = ({ round }) => {
   const { allowMyNetwork, removeNetwork, currentRole } = usePortal();
   const [status, setStatus] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
   const networks = round.allowedNetworks ?? [];
 
+  const askFirst = () => {
+    const isMobileData = onMobileData();
+    setStatus(isMobileData ? 'This device is on mobile data. Connect it to the venue Wi-Fi first.' : null);
+    setAsking(!isMobileData);
+  };
+
   const useThisNetwork = () => {
-    if (onMobileData()) {
-      setStatus('This device is on mobile data. Connect it to the venue Wi-Fi first.');
-      return;
-    }
-    if (!window.confirm('Is this device connected to the venue Wi-Fi now, with mobile data and VPN off? Only candidates on the same Wi-Fi will be able to mark attendance.')) return;
     allowMyNetwork(round.id);
+    setAsking(false);
     setStatus('Saved. It shows here in a few seconds.');
   };
 
@@ -164,7 +167,17 @@ export const VenueWifi: React.FC<{ round: Round }> = ({ round }) => {
           )}
         </div>
       ))}
-      <button onClick={useThisNetwork} className={linkClass}>{networks.length > 0 ? 'Add the Wi-Fi I am on' : 'Use the Wi-Fi I am on'}</button>
+      {asking ? (
+        <div role="group" aria-label="Confirm the venue Wi-Fi" className="p-3 rounded-xl bg-amber-50 space-y-2 text-xs text-slate-900">
+          <p>Is this device on the venue Wi-Fi now, with mobile data and VPN off? Only candidates on the same Wi-Fi will be able to mark attendance.</p>
+          <div className="flex gap-3">
+            <button autoFocus onClick={useThisNetwork} className="bg-[#0B132B] text-white font-bold px-3 py-2 rounded-xl cursor-pointer">Yes, use it</button>
+            <button onClick={() => setAsking(false)} className="font-bold px-3 py-2 cursor-pointer">Cancel</button>
+          </div>
+        </div>
+      ) : (
+        <button onClick={askFirst} className={linkClass}>{networks.length > 0 ? 'Add the Wi-Fi I am on' : 'Use the Wi-Fi I am on'}</button>
+      )}
       {status && <p role="status" className="text-xs font-bold text-slate-700">{status}</p>}
     </div>
   );
