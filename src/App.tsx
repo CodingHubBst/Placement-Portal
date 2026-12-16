@@ -3,14 +3,10 @@ import { PortalProvider, usePortal } from './context/PortalContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopHeader } from './components/layout/TopHeader';
 
-import { CommandCenterView } from './components/views/CommandCenterView';
 import { CompaniesView } from './components/views/CompaniesView';
-import { RoundsView } from './components/views/RoundsView';
 import { AttendanceView } from './components/views/AttendanceView';
 import { SPRRotationView } from './components/views/SPRRotationView';
-import { ReportsView } from './components/views/ReportsView';
 import { AccountsView } from './components/views/AccountsView';
-import { SettingsView } from './components/views/SettingsView';
 import { StudentPortalView } from './components/views/StudentPortalView';
 import { SPRPortalView } from './components/views/SPRPortalView';
 
@@ -37,24 +33,14 @@ const MainContent: React.FC = () => {
     }
 
     switch (activeTab) {
-      case 'command-center':
-        return <CommandCenterView />;
       case 'companies':
         return <CompaniesView />;
-      case 'rounds':
-        return <RoundsView />;
-      case 'attendance':
-        return <AttendanceView />;
       case 'spr-rotation':
         return <SPRRotationView />;
-      case 'reports':
-        return <ReportsView />;
       case 'accounts':
         return <AccountsView />;
-      case 'settings':
-        return <SettingsView />;
       default:
-        return <SPRRotationView />;
+        return <AttendanceView />;
     }
   };
 

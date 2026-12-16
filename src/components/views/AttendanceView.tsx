@@ -1,22 +1,24 @@
 import React, { useState } from 'react';
 import { usePortal } from '../../context/PortalContext';
-import { UserCheck, QrCode, Search, CheckCircle2, Clock, AlertTriangle, ShieldCheck, Upload, Link, Copy, FileSpreadsheet } from 'lucide-react';
+import { QrCode, Search, CheckCircle2, Clock, Upload, Link, FileSpreadsheet, Plus } from 'lucide-react';
 import { RoundQRControlModal } from '../modals/RoundQRControlModal';
 import { ExcelUploadModal } from '../modals/ExcelUploadModal';
-import { QRScannerModal } from '../modals/QRScannerModal';
-import { Round, Student } from '../../types';
-import { exportRosterExcel, exportAnnotatedAttendanceExcel, generateCandidateAttendanceLink } from '../../utils/excelUtils';
+import { NewRoundModal } from '../modals/NewRoundModal';
+import { Student } from '../../types';
+import { exportAnnotatedAttendanceExcel, generateCandidateAttendanceLink } from '../../utils/excelUtils';
 
 export const AttendanceView: React.FC = () => {
-  const { rounds, roundStudents, manualAttendanceOverride, createRound, uploadShortlistForRound } = usePortal();
-  const [selectedRoundId, setSelectedRoundId] = useState<string>(rounds[1]?.id || rounds[0]?.id || '');
-  const [panelFilter, setPanelFilter] = useState<string>('ALL');
+  const {
+    rounds, roundStudents, companies, sprs, manualAttendanceOverride, uploadShortlistForRound, triggerSprAllocation, setActiveTab,
+  } = usePortal();
+  const [chosenRoundId, setSelectedRoundId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   
   // Modals state
-  const [showQRModal, setShowQRModal] = useState<Round | null>(null);
+  const [showQRModal, setShowQRModal] = useState(false);
+  const [showNewRound, setShowNewRound] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [showExcelUpload, setShowExcelUpload] = useState(false);
-  const [showQRScanner, setShowQRScanner] = useState(false);
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
 
   // Override modal state
@@ -24,16 +26,16 @@ export const AttendanceView: React.FC = () => {
   const [overrideReason, setOverrideReason] = useState('');
   const [overrideStatus, setOverrideStatus] = useState<'PRESENT' | 'ABSENT'>('PRESENT');
 
-  const selectedRound = rounds.find((r) => r.id === selectedRoundId);
+  const selectedRound = rounds.find((r) => r.id === chosenRoundId) ?? rounds[0];
+  const selectedRoundId = selectedRound?.id ?? '';
+  const onDuty = sprs.filter((spr) => selectedRound?.assignedSprIds?.includes(spr.id));
   const currentRoundStudents = roundStudents.filter((rs) => rs.roundId === selectedRoundId);
 
   const filteredStudents = currentRoundStudents.filter((st) => {
-    const matchesSearch =
+    return (
       st.studentName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      st.sapId.includes(searchTerm);
-
-    if (panelFilter === 'ALL') return matchesSearch;
-    return matchesSearch && st.panelNumber?.includes(panelFilter);
+      st.sapId.includes(searchTerm)
+    );
   });
 
   const presentCount = currentRoundStudents.filter(
@@ -47,6 +49,11 @@ export const AttendanceView: React.FC = () => {
     setOverrideReason('');
   };
 
+  const handleAddSpr = () => {
+    const { success } = triggerSprAllocation(selectedRoundId, 1);
+    setNotice(success ? null : 'No other SPR is free at that time.');
+  };
+
   const handleCopyRosterLink = (studentSapId: string) => {
     const scanUrl = generateCandidateAttendanceLink(
       currentRoundStudents.find((s) => s.sapId === studentSapId)?.scanToken
@@ -58,59 +65,59 @@ export const AttendanceView: React.FC = () => {
 
   return (
     <div className="space-y-8 select-none pb-12">
-      {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="text-[11px] font-extrabold tracking-widest text-slate-400 uppercase mb-1">
-            REAL-TIME MONITOR
-          </div>
-          <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight mb-2">
-            Live Attendance & Shortlist Roster
-          </h2>
-          <p className="text-sm font-medium text-slate-500 max-w-3xl">
-            Upload shortlisted students, generate candidate roster links, and verify attendance via dynamic QR codes.
-          </p>
-        </div>
+        <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">Attendance</h2>
 
-        <div className="flex items-center space-x-3 flex-wrap gap-y-2">
-          {/* Upload Shortlist Button */}
+        <div className="flex items-center flex-wrap gap-3">
           <button
-            onClick={() => setShowExcelUpload(true)}
-            className="inline-flex items-center space-x-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-md transition-all active:scale-95 cursor-pointer"
+            onClick={() => setShowNewRound(true)}
+            disabled={companies.length === 0}
+            className="inline-flex items-center space-x-2 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 text-xs font-extrabold px-4 py-2.5 rounded-xl cursor-pointer"
           >
-            <Upload className="w-4 h-4" />
-            <span>Upload Shortlist Excel</span>
+            <Plus className="w-4 h-4" />
+            <span>New round</span>
           </button>
-
-          {/* Scan QR Code Button */}
-          <button
-            onClick={() => setShowQRScanner(true)}
-            className="inline-flex items-center space-x-2 bg-[#0B132B] hover:bg-slate-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-md transition-all cursor-pointer"
-          >
-            <QrCode className="w-4 h-4 text-amber-400" />
-            <span>Scan QR Code</span>
-          </button>
-
           {selectedRound && (
-            <button
-              onClick={() => setShowQRModal(selectedRound)}
-              className="inline-flex items-center space-x-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-bold px-4 py-2.5 rounded-xl shadow-xs transition-all cursor-pointer"
-            >
-              <span>QR Display Desk</span>
-            </button>
+            <>
+              <button
+                onClick={() => setShowExcelUpload(true)}
+                className="inline-flex items-center space-x-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Upload shortlist</span>
+              </button>
+              <button
+                onClick={() => setShowQRModal(true)}
+                className="inline-flex items-center space-x-2 bg-[#0B132B] hover:bg-slate-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer"
+              >
+                <QrCode className="w-4 h-4 text-amber-400" />
+                <span>Show venue QR</span>
+              </button>
+            </>
           )}
         </div>
       </div>
 
+      {companies.length === 0 ? (
+        <p className="bg-white rounded-3xl p-6 border border-slate-100 text-sm text-slate-600">
+          Add a company first, then create a round for it.{' '}
+          <button onClick={() => setActiveTab('companies')} className="font-bold text-amber-700 underline cursor-pointer">Go to Companies</button>
+        </p>
+      ) : rounds.length === 0 ? (
+        <p className="bg-white rounded-3xl p-6 border border-slate-100 text-sm text-slate-600">
+          No rounds yet. Choose New round, then upload the shortlist for it.
+        </p>
+      ) : null}
+
       {/* Select Round Selector Pill Bar */}
-      <div className="bg-white rounded-3xl p-4 border border-slate-100 shadow-sm flex items-center space-x-3 overflow-x-auto">
-        <span className="text-xs font-bold text-slate-400 uppercase tracking-wider px-2">Active Round:</span>
+      {rounds.length > 0 && <div className="bg-white rounded-3xl p-4 border border-slate-100 shadow-sm flex items-center space-x-3 overflow-x-auto">
+        <span className="text-xs font-bold text-slate-500 px-2">Round:</span>
         {rounds.map((r) => {
           const isSelected = r.id === selectedRoundId;
           return (
             <button
               key={r.id}
-              onClick={() => setSelectedRoundId(r.id)}
+              onClick={() => { setSelectedRoundId(r.id); setNotice(null); }}
               className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
                 isSelected
                   ? 'bg-[#0B132B] text-white shadow-md'
@@ -121,7 +128,7 @@ export const AttendanceView: React.FC = () => {
             </button>
           );
         })}
-      </div>
+      </div>}
 
       {/* Live Attendance Stats */}
       {selectedRound && (
@@ -152,21 +159,20 @@ export const AttendanceView: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm flex items-center justify-between">
-            <div>
-              <span className="text-xs font-bold text-slate-400 uppercase">Security Check</span>
-              <div className="text-3xl font-extrabold text-emerald-600 mt-1">Active</div>
-              <p className="text-xs text-slate-500 mt-1">Single Process QR Enforced</p>
+          <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm space-y-2 text-sm">
+            <div className="font-bold text-slate-900">{selectedRound.date}, {selectedRound.startTime} to {selectedRound.endTime}</div>
+            <div className="text-slate-600">{selectedRound.venue}</div>
+            <div className="text-slate-600">
+              SPRs on duty: <strong className="text-slate-900">{onDuty.map((spr) => spr.name).join(', ') || 'none'}</strong>
             </div>
-            <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center font-bold">
-              <ShieldCheck className="w-6 h-6 text-amber-400" />
-            </div>
+            <button onClick={handleAddSpr} className="text-xs font-bold text-amber-700 underline cursor-pointer">Add next SPR in rotation</button>
+            {notice && <p role="status" className="text-xs font-bold text-rose-700">{notice}</p>}
           </div>
         </div>
       )}
 
       {/* Search Bar & Export Buttons */}
-      <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6 space-y-4">
+      {selectedRound && <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6 space-y-4">
         <div className="flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="relative w-full md:w-80">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -183,7 +189,7 @@ export const AttendanceView: React.FC = () => {
           {selectedRound && (
             <div className="flex items-center space-x-3">
               <button
-                onClick={() => exportAnnotatedAttendanceExcel(selectedRound.companyName, selectedRound.name, selectedRound.id, currentRoundStudents, 'xlsx')}
+                onClick={() => exportAnnotatedAttendanceExcel(selectedRound.companyName, selectedRound.name, currentRoundStudents, 'xlsx')}
                 className="inline-flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold px-3 py-2.5 rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer"
               >
                 <FileSpreadsheet className="w-4 h-4 text-white" />
@@ -191,7 +197,7 @@ export const AttendanceView: React.FC = () => {
               </button>
 
               <button
-                onClick={() => exportAnnotatedAttendanceExcel(selectedRound.companyName, selectedRound.name, selectedRound.id, currentRoundStudents, 'csv')}
+                onClick={() => exportAnnotatedAttendanceExcel(selectedRound.companyName, selectedRound.name, currentRoundStudents, 'csv')}
                 className="inline-flex items-center space-x-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold px-3.5 py-2.5 rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer"
               >
                 <FileSpreadsheet className="w-4 h-4 text-amber-400" />
@@ -219,7 +225,7 @@ export const AttendanceView: React.FC = () => {
                 const isPresent = st.attendanceStatus === 'PRESENT' || st.attendanceStatus === 'MANUALLY_MARKED';
 
                 return (
-                  <tr key={st.studentId} className="hover:bg-slate-50/80 transition-colors">
+                  <tr key={st.sapId} className="hover:bg-slate-50/80 transition-colors">
                     <td className="p-3">
                       <div className="font-extrabold text-slate-900">{st.studentName}</div>
                       <div className="text-[11px] text-slate-400">{st.email}</div>
@@ -277,8 +283,9 @@ export const AttendanceView: React.FC = () => {
               })}
             </tbody>
           </table>
+          {currentRoundStudents.length === 0 && <p className="p-4 text-sm text-slate-500">No candidates yet. Upload the shortlist for this round.</p>}
         </div>
-      </div>
+      </div>}
 
       {/* Manual Override Reason Dialog */}
       {overrideTarget && (
@@ -337,29 +344,32 @@ export const AttendanceView: React.FC = () => {
       )}
 
       {/* QR Control Display Modal */}
-      <RoundQRControlModal round={showQRModal} onClose={() => setShowQRModal(null)} />
+      <RoundQRControlModal round={showQRModal ? selectedRound ?? null : null} onClose={() => setShowQRModal(false)} />
+
+      {showNewRound && (
+        <NewRoundModal
+          onClose={() => setShowNewRound(false)}
+          onCreated={(roundId) => {
+            setSelectedRoundId(roundId);
+            setShowNewRound(false);
+          }}
+        />
+      )}
 
       {/* Upload Shortlist Excel Modal */}
       <ExcelUploadModal
         isOpen={showExcelUpload}
         onClose={() => setShowExcelUpload(false)}
-        targetRoundId={selectedRound?.id}
-        companyName={selectedRound?.companyName}
-        roundName={selectedRound?.name}
         onShortlistValidated={(validStudents: Student[]) => {
           if (selectedRound) {
-            uploadShortlistForRound(selectedRound.id, validStudents);
+            // Download the list with everyone's attendance link, ready to send out.
+            const roster = uploadShortlistForRound(selectedRound.id, validStudents);
+            exportAnnotatedAttendanceExcel(selectedRound.companyName, selectedRound.name, roster, 'xlsx');
           }
           setShowExcelUpload(false);
         }}
       />
 
-      {/* QR Code Scanner Tool Modal */}
-      <QRScannerModal
-        isOpen={showQRScanner}
-        onClose={() => setShowQRScanner(false)}
-        targetRoundId={selectedRoundId}
-      />
     </div>
   );
 };

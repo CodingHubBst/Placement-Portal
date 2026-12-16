@@ -209,7 +209,6 @@ export function exportRosterExcel(
 export function exportAnnotatedAttendanceExcel(
   companyName: string,
   roundName: string,
-  roundId: string,
   roundStudents: RoundStudent[],
   format: 'xlsx' | 'csv' = 'xlsx'
 ) {

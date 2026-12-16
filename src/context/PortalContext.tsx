@@ -25,22 +25,6 @@ const RETRY_DELAY_MS = 3000;
 
 export type SaveStatus = 'saved' | 'saving' | 'retrying';
 
-export interface ComprehensiveCompanyPayload {
-  name: string;
-  industry: string;
-  category: Company['category'];
-  ctcTotal: number;
-  description: string;
-  rolesOffered: string[];
-  roundsCount?: number;
-  roundTypes?: { name: string; type: Round['type']; venue: string }[];
-  minCgpa: number;
-  maxBacklogs: number;
-  hrName?: string;
-  hrEmail?: string;
-  hrPhone?: string;
-}
-
 interface PortalContextType {
   user: SignedInUser;
   currentRole: UserRole;
@@ -59,30 +43,24 @@ interface PortalContextType {
   dutyAssignments: SPRDutyAssignment[];
   offers: Offer[];
   auditLogs: AuditLog[];
-  notifications: string[];
   saveStatus: SaveStatus;
   /** Set when the database refused a change and the screen was reset to the saved data. */
   saveError: string | null;
 
   // Actions
-  addCompany: (payload: ComprehensiveCompanyPayload) => void;
+  addCompany: (name: string) => void;
   deleteCompany: (id: string) => void;
-  toggleCompanyStatus: (id: string, status: Company['status']) => void;
-  updateCompanyFeedback: (companyId: string, feedback: string) => void;
-  finalizeCompletedDrive: (companyId: string, data: { totalStudentsSat: number; offersGivenCount: number; recruiterFeedback: string }) => void;
-  createRound: (roundData: Partial<Round>, shortlistedStudents: Student[]) => void;
-  uploadShortlistForRound: (roundId: string, shortlistedStudents: Student[]) => void;
+  /** Returns the new round's id. */
+  createRound: (roundData: Partial<Round>, shortlistedStudents: Student[]) => string;
+  /** Returns the round's new roster, including each candidate's attendance link secret. */
+  uploadShortlistForRound: (roundId: string, shortlistedStudents: Student[]) => RoundStudent[];
   markAttendance: (roundId: string, sapId: string, method?: string, candidateName?: string) => { success: boolean; message: string };
   manualAttendanceOverride: (roundId: string, sapId: string, status: 'PRESENT' | 'ABSENT', reason: string) => void;
   triggerSprAllocation: (roundId: string, countNeeded: number) => { success: boolean; count: number };
   addSpr: (sprData: { name: string; sapId: string; branch: string; email?: string; phone?: string }) => void;
   deleteSpr: (id: string) => void;
-  acceptDuty: (dutyId: string) => void;
-  debarStudent: (studentId: string, reason: string) => void;
   resolveUnknownSapIds: (newStudents: Student[]) => void;
-  acceptOffer: (offerId: string) => void;
   regenerateQR: (roundId: string) => void;
-  toggleGeoFence: (roundId: string) => void;
 }
 
 const PortalContext = createContext<PortalContextType | undefined>(undefined);
@@ -96,7 +74,7 @@ interface PortalProviderProps {
 }
 
 const HOME_TAB: Record<UserRole, string> = {
-  PLACEMENT_OFFICER: 'command-center',
+  PLACEMENT_OFFICER: 'attendance',
   SPR: 'spr-dashboard',
   STUDENT: 'student-dashboard',
 };
@@ -158,11 +136,6 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
   const [dutyAssignments, setDutyAssignments] = useState<SPRDutyAssignment[]>(initial.data.dutyAssignments);
   const [offers, setOffers] = useState<Offer[]>(initial.data.offers);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(initial.data.auditLogs);
-  const [notifications] = useState<string[]>(isOfficer ? [
-    'Season 2025-2026 is LIVE. 12 active drives running.',
-    'Microsoft Round 2 Technical Interview is IN PROGRESS at Block B.',
-    '4 rounds currently need SPR duty allocation.',
-  ] : []);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -290,115 +263,51 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     setAuditLogs((prev) => [newLog, ...prev]);
   };
 
-  const addCompany = (payload: ComprehensiveCompanyPayload) => {
-    const compId = `comp-${Date.now()}`;
-    const driveId = `drv-${Date.now()}`;
-
-    // Filter eligible students based on criteria
-    const eligiblePool = students.filter(
-      (s) => s.cgpa >= payload.minCgpa && s.activeBacklogs <= payload.maxBacklogs && s.status !== 'DEBARRED'
-    );
-
-    const createdComp: Company = {
-      id: compId,
-      name: payload.name,
-      logo: payload.name.substring(0, 3).toUpperCase(),
-      category: payload.category,
-      industry: payload.industry,
-      description: payload.description,
-      ctcTotal: payload.ctcTotal,
-      ctcBreakup: { base: payload.ctcTotal * 0.7, variable: payload.ctcTotal * 0.2, joiningBonus: payload.ctcTotal * 0.1 },
+  const addCompany = (name: string) => {
+    // Only the name is kept here; package, eligibility and contacts live in Superset.
+    const company: Company = {
+      id: `comp-${crypto.randomUUID()}`,
+      name,
+      logo: name.substring(0, 3).toUpperCase(),
+      category: 'CORE',
+      industry: '',
+      description: '',
+      ctcTotal: 0,
+      ctcBreakup: { base: 0, variable: 0, joiningBonus: 0 },
       status: 'ACTIVE',
-      eligibleStudentsCount: eligiblePool.length || 955,
-      activeDrivesCount: payload.rolesOffered.length || 1,
-      hrContact: {
-        name: payload.hrName || 'Sarah Jenkins',
-        email: payload.hrEmail || `hr@${payload.name.toLowerCase().replace(/\s+/g, '')}.com`,
-        phone: payload.hrPhone || '+91 98765 00000',
-      },
+      eligibleStudentsCount: 0,
+      activeDrivesCount: 0,
+      hrContact: { name: '', email: '', phone: '' },
     };
-
-    setCompanies((prev) => [createdComp, ...prev]);
-
-    // Create Drive
-    const newDrive: Drive = {
-      id: driveId,
-      companyId: compId,
-      companyName: payload.name,
-      academicYear: '2026-2027',
-      jobRole: payload.rolesOffered[0] || 'Software Engineer',
-      ctc: payload.ctcTotal,
-      tier: payload.category,
-      eligibilityCriteria: {
-        minCgpa: payload.minCgpa,
-        maxActiveBacklogs: payload.maxBacklogs,
-        allowedBranches: ['B.Tech CSE - AI & ML', 'B.Tech CSE - Cyber Security', 'B.Tech CSE - Data Science'],
-        allowedBatches: [2026],
-        tierRestrictionPolicy: `${payload.category} tier rules apply.`,
-      },
-      status: 'ONGOING',
-    };
-
-    setDrives((prev) => [newDrive, ...prev]);
-
-    // Note: Creating a company ONLY creates the company profile & drive eligibility.
-    // Rounds are NOT created automatically and must be added manually from the Rounds section.
-    addAuditLog('CREATE_COMPANY', `Added company profile for ${payload.name}.`);
+    setCompanies((prev) => [company, ...prev]);
+    addAuditLog('CREATE_COMPANY', `Added company ${name}.`);
   };
 
   const deleteCompany = (id: string) => {
     const target = companies.find((c) => c.id === id);
     const compName = target ? target.name : id;
 
+    const removedRounds = new Set(rounds.filter((r) => r.companyId === id).map((r) => r.id));
+
     setCompanies((prev) => prev.filter((c) => c.id !== id));
-    setDrives((prev) => prev.filter((d) => d.companyId !== id && d.companyName !== compName));
-    setRounds((prev) => prev.filter((r) => r.companyId !== id && r.companyName !== compName));
-    setRoundStudents((prev) => prev.filter((rs) => !rs.roundId.includes(id)));
+    setDrives((prev) => prev.filter((d) => d.companyId !== id));
+    setRounds((prev) => prev.filter((r) => r.companyId !== id));
+    setRoundStudents((prev) => prev.filter((rs) => !removedRounds.has(rs.roundId)));
+    setDutyAssignments((prev) => prev.filter((d) => !removedRounds.has(d.roundId)));
 
     addAuditLog('DELETE_COMPANY', `Deleted company profile and active processes for ${compName}.`);
-  };
-
-  const toggleCompanyStatus = (id: string, status: Company['status']) => {
-    setCompanies((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, status } : c))
-    );
-    addAuditLog('UPDATE_COMPANY_STATUS', `Changed company status to ${status}.`);
-  };
-
-  const updateCompanyFeedback = (companyId: string, feedback: string) => {
-    setCompanies((prev) =>
-      prev.map((c) => (c.id === companyId ? { ...c, recruiterFeedback: feedback } : c))
-    );
-    addAuditLog('UPDATE_COMPANY_FEEDBACK', `Updated recruiter feedback for company ${companyId}.`);
-  };
-
-  const finalizeCompletedDrive = (companyId: string, data: { totalStudentsSat: number; offersGivenCount: number; recruiterFeedback: string }) => {
-    setCompanies((prev) =>
-      prev.map((c) =>
-        c.id === companyId
-          ? {
-              ...c,
-              status: 'COMPLETED',
-              totalStudentsSat: data.totalStudentsSat,
-              offersGivenCount: data.offersGivenCount,
-              recruiterFeedback: data.recruiterFeedback,
-            }
-          : c
-      )
-    );
-    addAuditLog('FINALIZE_COMPLETED_DRIVE', `Marked company drive ${companyId} as COMPLETED with ${data.offersGivenCount} offers.`);
   };
 
   const createRound = (roundData: Partial<Round> & { sprsNeeded?: number }, shortlistedStudents: Student[]) => {
     const companyName = roundData.companyName || 'Company';
     const roundName = roundData.name || 'Round';
-    const roundId = `rnd-${Date.now()}`;
-    const driveId = roundData.driveId || 'drv-1';
-    const companyId = roundData.companyId || 'comp-1';
+    const roundId = `rnd-${crypto.randomUUID()}`;
+    const driveId = roundData.driveId || '';
+    const companyId = roundData.companyId || '';
 
     const qrResult = generateRoundQRToken(roundId, driveId, companyName, roundName, 60);
 
-    const sprsNeededCount = roundData.sprsNeeded || 3;
+    const sprsNeededCount = roundData.sprsNeeded ?? 3;
 
     // Build base round model
     const mockRoundForAlloc: Round = {
@@ -498,13 +407,17 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
 
     setRoundStudents((prev) => [...newRoundStudents, ...prev]);
     addAuditLog('CREATE_ROUND', `Created ${roundName} for ${companyName} with ${shortlistedStudents.length} shortlisted candidates and ${allocatedSprIds.length} allocated SPRs.`);
+    return roundId;
   };
 
   const uploadShortlistForRound = (roundId: string, shortlistedStudents: Student[]) => {
     const targetRound = rounds.find((r) => r.id === roundId);
     const companyName = targetRound?.companyName || 'Company';
 
-    const newRoundStudents: RoundStudent[] = shortlistedStudents.map((st, i) => ({
+    const newRoundStudents: RoundStudent[] = shortlistedStudents.map((st, i) => {
+      // Uploading a list again keeps attendance already taken and links already sent.
+      const existing = roundStudents.find((rs) => rs.roundId === roundId && rs.sapId === st.sapId);
+      return {
       roundId,
       studentId: st.id,
       sapId: st.sapId,
@@ -513,11 +426,13 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
       phone: st.phone,
       branch: st.branch,
       shortlistStatus: 'SHORTLISTED',
-      attendanceStatus: 'PENDING',
-      // Keep links that were already sent out working when the list is uploaded again.
-      scanToken: roundStudents.find((rs) => rs.roundId === roundId && rs.sapId === st.sapId)?.scanToken ?? crypto.randomUUID(),
+      attendanceStatus: existing?.attendanceStatus ?? 'PENDING',
+      attendanceTime: existing?.attendanceTime,
+      markedBy: existing?.markedBy,
+      scanToken: existing?.scanToken ?? crypto.randomUUID(),
       panelNumber: `Panel ${(i % 4) + 1} (Room ${(i % 4) + 101})`,
-    }));
+      };
+    });
 
     setRoundStudents((prev) => [
       ...newRoundStudents,
@@ -539,6 +454,7 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
       'UPLOAD_SHORTLIST',
       `Uploaded shortlist of ${shortlistedStudents.length} candidates for round ${companyName} ${targetRound?.name || roundId}.`
     );
+    return newRoundStudents;
   };
 
   /**
@@ -628,7 +544,8 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     const round = rounds.find((r) => r.id === roundId);
     if (!round) return { success: false, count: 0 };
 
-    const allocation = allocateSPRsForRound(round, countNeeded, sprs, sprCycle, rounds);
+    const notYetAssigned = sprs.filter((s) => !round.assignedSprIds?.includes(s.id));
+    const allocation = allocateSPRsForRound(round, countNeeded, notYetAssigned, sprCycle, rounds);
 
     if (allocation.selectedSprs.length === 0) {
       return { success: false, count: 0 };
@@ -723,52 +640,9 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     }
   };
 
-  const acceptDuty = (dutyId: string) => {
-    setDutyAssignments((prev) =>
-      prev.map((d) => (d.id === dutyId ? { ...d, status: 'ACCEPTED' } : d))
-    );
-    addAuditLog('ACCEPT_DUTY', `SPR accepted duty assignment ${dutyId}.`);
-  };
-
-  const debarStudent = (studentId: string, reason: string) => {
-    setStudents((prev) =>
-      prev.map((s) =>
-        s.id === studentId ? { ...s, status: 'DEBARRED', debarredReason: reason } : s
-      )
-    );
-    addAuditLog('DEBAR_STUDENT', `Debarred student ${studentId}. Reason: ${reason}`);
-  };
-
   const resolveUnknownSapIds = (newStudents: Student[]) => {
     setStudents((prev) => [...newStudents, ...prev]);
     addAuditLog('RESOLVE_UNKNOWN_SAP_IDS', `Imported ${newStudents.length} new student records into master database.`);
-  };
-
-  const acceptOffer = (offerId: string) => {
-    const offer = offers.find((o) => o.id === offerId);
-    if (!offer) return;
-    enqueue({ type: 'acceptOffer', offerId });
-
-    setOffers((prev) =>
-      prev.map((o) => (o.id === offerId ? { ...o, status: 'ACCEPTED' } : o))
-    );
-
-    setStudents((prev) =>
-      prev.map((s) =>
-        s.id === offer.studentId
-          ? {
-              ...s,
-              status: 'PLACED',
-              placedTier: offer.tier,
-              placedCompanyId: offer.companyId,
-              placedCompanyName: offer.companyName,
-              placedCtc: offer.ctc,
-            }
-          : s
-      )
-    );
-
-    addAuditLog('OFFER_ACCEPTED', `Student ${offer.studentName} accepted offer from ${offer.companyName} (${offer.ctc} LPA).`);
   };
 
   const regenerateQR = (roundId: string) => {
@@ -784,12 +658,6 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
       )
     );
     addAuditLog('REGENERATE_QR', `Regenerated QR security token for round ${roundId}.`);
-  };
-
-  const toggleGeoFence = (roundId: string) => {
-    setRounds((prev) =>
-      prev.map((r) => (r.id === roundId ? { ...r, geoFenceEnabled: !r.geoFenceEnabled } : r))
-    );
   };
 
   return (
@@ -811,14 +679,10 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
         dutyAssignments,
         offers,
         auditLogs,
-        notifications,
         saveStatus,
         saveError,
         addCompany,
         deleteCompany,
-        toggleCompanyStatus,
-        updateCompanyFeedback,
-        finalizeCompletedDrive,
         createRound,
         uploadShortlistForRound,
         markAttendance,
@@ -826,12 +690,8 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
         triggerSprAllocation,
         addSpr,
         deleteSpr,
-        acceptDuty,
-        debarStudent,
         resolveUnknownSapIds,
-        acceptOffer,
         regenerateQR,
-        toggleGeoFence,
       }}
     >
       {children}

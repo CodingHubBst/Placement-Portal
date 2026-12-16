@@ -11,7 +11,7 @@ interface RoundQRControlModalProps {
 }
 
 export const RoundQRControlModal: React.FC<RoundQRControlModalProps> = ({ round, onClose }) => {
-  const { roundStudents, regenerateQR, toggleGeoFence } = usePortal();
+  const { roundStudents, regenerateQR } = usePortal();
 
   if (!round) return null;
 

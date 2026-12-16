@@ -1,6 +1,7 @@
 # UPES Placement Portal
 
-Placement cell portal for companies, drives, interview rounds, QR attendance and SPR duty rotation.
+Takes QR attendance for placement rounds and rotates SPR duties. Everything else about placements
+(packages, eligibility, offers) is managed in Superset; only company names are kept here.
 React + Vite front end, Vercel Functions in `api/`, and a Supabase Postgres database.
 
 ## Run locally
@@ -32,7 +33,7 @@ On Vercel, connect a Supabase database to the project (Storage tab). That sets `
 | --- | --- | --- |
 | Officer | Email | Everything, including accounts |
 | SPR | SAP ID | Their own duties; mark shortlisted candidates present in those rounds |
-| Student | SAP ID | Their own record, rounds and offers; accept an offer |
+| Student | SAP ID | Their own rounds, and a button to scan the venue QR |
 
 Someone who is both a student and an SPR switches between the two from the menu at the top right.
 Permissions are enforced in `server/store.ts`, not just hidden on screen.
@@ -43,7 +44,7 @@ Create the first officer from a computer that has `.env.local`. It prints a one-
 npm run officer:invite -- someone@example.com "Full Name"
 ```
 
-Add everyone else under **Accounts** in the portal. Forgotten password? Create a new setup link there.
+Add everyone else under **Accounts**, in the menu at the top right. Forgotten password? Create a new setup link there.
 
 Attendance links work without signing in. Each one belongs to one candidate in one round, and only counts
 together with the QR code shown at the venue.

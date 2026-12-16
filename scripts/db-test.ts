@@ -165,7 +165,7 @@ test('blocks guessing after 10 wrong passwords, even when sent at once', async (
   assert.equal((await auth({ action: 'signIn', login, password: PASSWORD })).status, 429);
 });
 
-// Sample data: 59001235 has a pending or past offer; 59002003 is an SPR with duties.
+// Sample data: 59001235 is shortlisted for a round; 59002003 is an SPR with duties.
 const invites = await (async () => {
   await db()`delete from accounts where not is_officer`;
   const response = await call(accountsApi, '/api/accounts', officer, { action: 'inviteMissingStudents' });
@@ -173,15 +173,12 @@ const invites = await (async () => {
 })();
 const inviteFor = (login: string) => invites.find((i) => i.login === login)!.token;
 
-test('a student sees only their own records and can only accept their own offer', async () => {
-  await db()`update offers set status = 'PENDING'`;
+test('a student sees only their own rounds and cannot change anything', async () => {
   const student = await activate(inviteFor('59001235'));
   const { data } = await load(student, 'STUDENT');
-  assert.deepEqual(data.students.map((s) => s.sapId), ['59001235']);
-  assert.ok(data.offers.length > 0 && data.offers.every((o) => o.sapId === '59001235'));
   assert.ok(data.roundStudents.length > 0 && data.roundStudents.every((r) => r.sapId === '59001235'));
   assert.ok(data.rounds.length > 0 && data.rounds.every((r) => r.qrToken === undefined));
-  for (const table of ['companies', 'sprs', 'dutyAssignments', 'auditLogs', 'drives'] as const) assert.equal(data[table].length, 0);
+  for (const table of ['students', 'offers', 'companies', 'sprs', 'dutyAssignments', 'auditLogs', 'drives'] as const) assert.equal(data[table].length, 0);
 
   for (const role of ['PLACEMENT_OFFICER', 'SPR', '', 'constructor']) {
     assert.equal((await get(`?role=${role}`, student)).status, 403, role);
@@ -190,20 +187,11 @@ test('a student sees only their own records and can only accept their own offer'
   assert.equal((await call(accountsApi, '/api/accounts', student)).status, 403);
   assert.equal((await call(accountsApi, '/api/accounts', student, { action: 'reset', login: officerLogin })).status, 403);
 
-  const all = (await load()).data.offers;
-  const other = all.find((o) => o.sapId !== '59001235')!;
   const refused = [
-    [{ type: 'acceptOffer', offerId: other.id }],
-    [{ type: 'changes', tables: { students: { update: [{ key: [data.students[0].id], changes: { cgpa: 10 } }] } } }],
+    [{ type: 'changes', tables: { students: { update: [{ key: ['st-2'], changes: { cgpa: 10 } }] } } }],
     [{ type: 'attendance', record: { roundId: 'rnd-2', sapId: '59001235' } }],
   ];
   for (const operations of refused) assert.equal((await post(operations, student, 'STUDENT')).status, 400);
-
-  assert.equal((await post([{ type: 'acceptOffer', offerId: data.offers[0].id }], student, 'STUDENT')).status, 200);
-  const after = (await load()).data;
-  assert.equal(after.students.find((s) => s.sapId === '59001235')!.status, 'PLACED');
-  assert.equal(after.offers.find((o) => o.id === other.id)!.status, 'PENDING');
-  assert.equal(after.auditLogs[0].action, 'OFFER_ACCEPTED');
 });
 
 test('an SPR sees only rounds they are on duty for, and marks only shortlisted candidates there', async () => {

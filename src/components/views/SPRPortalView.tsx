@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { usePortal } from '../../context/PortalContext';
-import { UserCheck, CheckCircle2, RotateCw, Calendar, MapPin, Clock, ArrowLeftRight } from 'lucide-react';
+import { CheckCircle2, Calendar, MapPin } from 'lucide-react';
 
 export const SPRPortalView: React.FC = () => {
   const { user, sprs, sprCycle, dutyAssignments, markAttendance, rounds } = usePortal();
@@ -86,13 +86,6 @@ export const SPRPortalView: React.FC = () => {
                     <CheckCircle2 className="w-4 h-4 text-amber-600" />
                     <span>Mandatory Duty (Assigned by System Cycle)</span>
                   </span>
-
-                  <button
-                    onClick={() => alert('Swap request submitted to PO for approval.')}
-                    className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 font-bold text-xs px-4 py-2 rounded-xl cursor-pointer"
-                  >
-                    Request Swap
-                  </button>
                 </div>
               </div>
             ))}

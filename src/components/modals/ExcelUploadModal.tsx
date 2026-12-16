@@ -1,25 +1,19 @@
 import React, { useState } from 'react';
 import { usePortal } from '../../context/PortalContext';
-import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, ArrowRight, Sparkles, Download } from 'lucide-react';
-import { parseShortlistExcel, FuzzyParseResult, exportAnnotatedAttendanceExcel } from '../../utils/excelUtils';
-import { Student, RoundStudent } from '../../types';
+import { Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, ArrowRight, Sparkles } from 'lucide-react';
+import { parseShortlistExcel, FuzzyParseResult } from '../../utils/excelUtils';
+import { Student } from '../../types';
 
 interface ExcelUploadModalProps {
   isOpen: boolean;
   onClose: () => void;
   onShortlistValidated: (students: Student[]) => void;
-  targetRoundId?: string;
-  companyName?: string;
-  roundName?: string;
 }
 
 export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
   isOpen,
   onClose,
   onShortlistValidated,
-  targetRoundId,
-  companyName,
-  roundName,
 }) => {
   const { students, resolveUnknownSapIds } = usePortal();
   const [parseResult, setParseResult] = useState<FuzzyParseResult | null>(null);
@@ -72,32 +66,6 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
     return { createdStudents, allValid };
   };
 
-  const handleDownloadAnnotatedExcel = () => {
-    const { allValid } = getValidStudentsFromParse();
-    if (allValid.length === 0) return;
-
-    const roundIdForLink = targetRoundId || `rnd-${Date.now()}`;
-    const roundStudentsForExport: RoundStudent[] = allValid.map((st, i) => ({
-      roundId: roundIdForLink,
-      studentId: st.id,
-      sapId: st.sapId,
-      studentName: st.name,
-      email: st.email,
-      phone: st.phone,
-      branch: st.branch,
-      shortlistStatus: 'SHORTLISTED',
-      attendanceStatus: 'PENDING',
-      panelNumber: `Panel ${(i % 4) + 1}`,
-    }));
-
-    exportAnnotatedAttendanceExcel(
-      companyName || 'Recruiter',
-      roundName || 'Shortlist',
-      roundIdForLink,
-      roundStudentsForExport
-    );
-  };
-
   const handleResolveAndProceed = () => {
     if (!parseResult) return;
 
@@ -107,11 +75,8 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
       resolveUnknownSapIds(createdStudents);
     }
 
-    // Auto export annotated Excel with attendance roster links right after uploading!
-    handleDownloadAnnotatedExcel();
-
+    setParseResult(null);
     onShortlistValidated(allValid);
-    onClose();
   };
 
   return (
@@ -196,19 +161,11 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
                 <span className="font-mono text-slate-600">{parseResult.headersFound.join(', ')}</span>
               </div>
               <div className="text-[10px] text-emerald-700 font-extrabold pt-0.5">
-                ✓ Smart Extractor matched candidate data & generated personalized mobile Attendance Links for each student.
+                After you confirm, an Excel file with each candidate's attendance link downloads.
               </div>
             </div>
 
             <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-              <button
-                onClick={handleDownloadAnnotatedExcel}
-                className="inline-flex items-center space-x-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold px-3.5 py-2 rounded-xl transition-all cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Download Roster with Attendance Links (.xlsx)</span>
-              </button>
-
               <div className="flex items-center space-x-2">
                 <button
                   onClick={() => setParseResult(null)}
@@ -220,7 +177,7 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
                   onClick={handleResolveAndProceed}
                   className="inline-flex items-center space-x-2 bg-[#0B132B] hover:bg-slate-800 text-white text-xs font-bold px-5 py-2.5 rounded-xl shadow-md transition-all cursor-pointer"
                 >
-                  <span>Confirm & Create Round Roster</span>
+                  <span>Save shortlist</span>
                   <ArrowRight className="w-4 h-4 text-amber-400" />
                 </button>
               </div>

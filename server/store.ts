@@ -28,8 +28,6 @@ function visibleTo(sql: Sql, role: Role, sapId: string | null): Partial<Record<T
     };
   }
   return {
-    students: { where: sql`sap_id = ${sapId}` },
-    offers: { where: sql`sap_id = ${sapId}` },
     // Without qrToken: a student has to be at the venue to scan it.
     rounds: {
       where: sql`id in (select round_id from round_students where sap_id = ${sapId})`,
@@ -123,8 +121,7 @@ export interface TableChange {
 
 export type Operation =
   | { type: 'changes'; tables: Partial<Record<TableName, TableChange>> }
-  | { type: 'attendance'; record: Row }
-  | { type: 'acceptOffer'; offerId: string };
+  | { type: 'attendance'; record: Row };
 
 async function writeLog(sql: Sql, user: Pick<User, 'name'>, role: Role, action: string, details: string) {
   await insertRows(sql, 'auditLogs', [{
@@ -212,24 +209,6 @@ async function applyAttendance(sql: Sql, record: Row, user: User, role: Role) {
   await markPresent(sql, roundId, sapId, typeof record.markedBy === 'string' ? record.markedBy : 'OFFICER');
 }
 
-async function acceptOffer(sql: Sql, offerId: unknown, user: User, role: Role) {
-  if (typeof offerId !== 'string') throw new BadRequest('Unknown offer');
-  const [offer] = await sql`
-    update offers set status = 'ACCEPTED'
-    where id = ${offerId} and sap_id = ${user.sapId} and status = 'PENDING' returning *`;
-  if (!offer) {
-    const [done] = await sql`select 1 from offers where id = ${offerId} and sap_id = ${user.sapId} and status = 'ACCEPTED'`;
-    if (done) return; // a retried request
-    throw new BadRequest('This offer is no longer available');
-  }
-  await sql`
-    update students set status = 'PLACED', placed_tier = ${offer.tier}, placed_company_id = ${offer.company_id},
-      placed_company_name = ${offer.company_name}, placed_ctc = ${offer.ctc}
-    where sap_id = ${user.sapId}`;
-  await writeLog(sql, user, role, 'OFFER_ACCEPTED',
-    `Student ${offer.student_name} accepted offer from ${offer.company_name} (${offer.ctc} LPA).`);
-}
-
 export async function applyOperations(operations: Operation[], user: User, role: Role) {
   await db().begin(async (tx) => {
     // Taking this row first also serialises writers, so saves never interleave.
@@ -239,8 +218,6 @@ export async function applyOperations(operations: Operation[], user: User, role:
         await applyChanges(tx, op.tables, user);
       } else if (op?.type === 'attendance' && role !== 'STUDENT' && op.record && typeof op.record === 'object') {
         await applyAttendance(tx, op.record, user, role);
-      } else if (op?.type === 'acceptOffer' && role === 'STUDENT') {
-        await acceptOffer(tx, op.offerId, user, role);
       } else {
         throw new BadRequest('This action is not allowed');
       }
