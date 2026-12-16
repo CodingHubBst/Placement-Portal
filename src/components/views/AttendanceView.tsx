@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { usePortal } from '../../context/PortalContext';
-import { ArrowLeft, QrCode, Search, Upload, FileSpreadsheet, Pencil, Plus, Trash2 } from 'lucide-react';
-import { RoundQRControlModal } from '../modals/RoundQRControlModal';
+import { ArrowLeft, Search, Upload, FileSpreadsheet, Pencil, Plus, Trash2 } from 'lucide-react';
+import { VenueQrButton } from '../modals/RoundQRControlModal';
 import { ExcelUploadModal } from '../modals/ExcelUploadModal';
 import { RoundModal } from '../modals/RoundModal';
 import { LiveBadge, RoundBlocks } from '../RoundBlocks';
@@ -24,7 +24,6 @@ export const AttendanceView: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   
   // Modals state
-  const [showQRModal, setShowQRModal] = useState(false);
   const [roundModal, setRoundModal] = useState<'add' | 'edit' | null>(null);
   const [showExcelUpload, setShowExcelUpload] = useState(false);
   const [sheetNote, setSheetNote] = useState<string | null>(null);
@@ -149,13 +148,7 @@ export const AttendanceView: React.FC = () => {
                 <Upload className="w-4 h-4" />
                 <span>Upload shortlist</span>
               </button>
-              <button
-                onClick={() => setShowQRModal(true)}
-                className="inline-flex items-center space-x-2 bg-[#0B132B] hover:bg-slate-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer"
-              >
-                <QrCode className="w-4 h-4 text-amber-400" />
-                <span>Show venue QR</span>
-              </button>
+              <VenueQrButton round={selectedRound} />
               <button aria-label="Edit round" onClick={() => setRoundModal('edit')} className="p-2.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl cursor-pointer"><Pencil className="w-4 h-4" /></button>
               <button aria-label="Delete round" onClick={handleDeleteRound} className="p-2.5 bg-white border border-slate-200 text-slate-700 hover:text-rose-600 rounded-xl cursor-pointer"><Trash2 className="w-4 h-4" /></button>
             </>
@@ -227,7 +220,8 @@ export const AttendanceView: React.FC = () => {
         {sheetNote && <p role="status" className="text-xs font-bold text-slate-700">{sheetNote}</p>}
 
         {/* Live Attendance Student List */}
-        <div className="overflow-x-auto">
+        {/* Not drawn while it is off screen; the height is a guess until it has been. */}
+        <div className="overflow-x-auto [content-visibility:auto]" style={{ containIntrinsicSize: `auto none auto ${40 + filteredStudents.length * 60}px` }}>
           <CandidateTable students={filteredStudents} onOverride={openOverride} />
           {currentRoundStudents.length === 0 && <p className="p-4 text-sm text-slate-500">No candidates yet. Upload the shortlist for this round.</p>}
         </div>
@@ -287,9 +281,6 @@ export const AttendanceView: React.FC = () => {
           </div>
         </div>
       )}
-
-      {/* QR Control Display Modal */}
-      <RoundQRControlModal round={showQRModal ? selectedRound ?? null : null} onClose={() => setShowQRModal(false)} />
 
       {roundModal && (
         <RoundModal
