@@ -1,38 +1,17 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { usePortal } from '../../context/PortalContext';
-import { GraduationCap, QrCode, CheckCircle2, AlertTriangle, Sparkles, Building2, Calendar, MapPin, Award } from 'lucide-react';
+import { QrCode, Calendar, MapPin, Award } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { validateQRToken } from '../../utils/qrUtils';
+import { generateCandidateAttendanceLink } from '../../utils/excelUtils';
 
 export const StudentPortalView: React.FC = () => {
-  const { students, drives, rounds, roundStudents, offers, markAttendance, acceptOffer } = usePortal();
-  const currentStudent = students.find((s) => s.sapId === '59001234') || students[0];
-
-  const [qrInput, setQrInput] = useState('');
-  const [scanResult, setScanResult] = useState<{ success: boolean; message: string } | null>(null);
+  const { students, rounds, roundStudents, offers, acceptOffer } = usePortal();
+  const currentStudent = students[0]; // the server only sends the signed-in student
 
   // Shortlisted rounds for student
   const studentRoundStudentRecords = roundStudents.filter((rs) => rs.sapId === currentStudent.sapId);
 
   const studentOffers = offers.filter((o) => o.studentId === currentStudent.id || o.sapId === currentStudent.sapId);
-
-  const handleSimulatedScan = (roundId: string) => {
-    const round = rounds.find((r) => r.id === roundId);
-    if (!round) return;
-
-    const tokenValidation = validateQRToken(round.qrToken);
-    if (!tokenValidation.valid) {
-      setScanResult({ success: false, message: tokenValidation.message });
-      return;
-    }
-
-    const result = markAttendance(roundId, currentStudent.sapId, 'STUDENT_PORTAL_APP');
-    setScanResult(result);
-
-    if (result.success) {
-      confetti({ particleCount: 50, spread: 60, origin: { y: 0.7 } });
-    }
-  };
 
   const handleAcceptOfferClick = (offerId: string) => {
     acceptOffer(offerId);
@@ -115,6 +94,7 @@ export const StudentPortalView: React.FC = () => {
           <h3 className="text-lg font-extrabold text-slate-900">My Shortlisted Rounds</h3>
 
           <div className="space-y-3">
+            {studentRoundStudentRecords.length === 0 && <p className="text-xs text-slate-500">You are not shortlisted for any rounds yet.</p>}
             {studentRoundStudentRecords.map((rs) => {
               const round = rounds.find((r) => r.id === rs.roundId);
               if (!round) return null;
@@ -152,13 +132,13 @@ export const StudentPortalView: React.FC = () => {
                   </div>
 
                   {!isMarked && (
-                    <button
-                      onClick={() => handleSimulatedScan(round.id)}
+                    <a
+                      href={generateCandidateAttendanceLink(rs.scanToken)}
                       className="w-full bg-[#0B132B] hover:bg-slate-800 text-white font-bold text-xs py-2 rounded-xl transition-all cursor-pointer inline-flex items-center justify-center space-x-2"
                     >
                       <QrCode className="w-3.5 h-3.5 text-amber-400" />
                       <span>Scan Round QR & Verify</span>
-                    </button>
+                    </a>
                   )}
                 </div>
               );
@@ -166,42 +146,13 @@ export const StudentPortalView: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: Scan Receipt Feedback */}
-        <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm space-y-4 flex flex-col justify-between">
-          <div className="space-y-4">
-            <h3 className="text-lg font-extrabold text-slate-900">Scan Receipt Verification</h3>
-            <p className="text-xs text-slate-500">
-              When at the venue, scan the round QR displayed on screen to mark your attendance automatically.
-            </p>
-
-            {scanResult ? (
-              <div
-                className={`p-5 rounded-2xl border space-y-2 ${
-                  scanResult.success
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                    : 'bg-rose-50 border-rose-200 text-rose-900'
-                }`}
-              >
-                <div className="flex items-center space-x-2 font-bold text-sm">
-                  {scanResult.success ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                  ) : (
-                    <AlertTriangle className="w-5 h-5 text-rose-600" />
-                  )}
-                  <span>{scanResult.success ? 'Attendance Verified!' : 'Verification Failed'}</span>
-                </div>
-                <p className="text-xs">{scanResult.message}</p>
-              </div>
-            ) : (
-              <div className="p-8 rounded-2xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-400">
-                Ready to scan round QR code.
-              </div>
-            )}
-          </div>
-
-          <div className="text-[11px] text-slate-400 border-t border-slate-100 pt-3">
-            🔒 Backend security pipeline validates student registration, shortlist status, round window, and idempotency automatically.
-          </div>
+        {/* Right: How attendance works */}
+        <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm space-y-4">
+          <h3 className="text-lg font-extrabold text-slate-900">Marking attendance</h3>
+          <p className="text-xs text-slate-500">
+            At the venue, open this page on your phone, choose Scan Round QR and point the camera at the QR code on display.
+            If your camera does not work, ask the SPR on duty to mark you present.
+          </p>
         </div>
       </div>
     </div>

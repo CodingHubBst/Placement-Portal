@@ -1,4 +1,4 @@
-export type UserRole = 'PLACEMENT_OFFICER' | 'SPR' | 'STUDENT' | 'RECRUITER' | 'SUPER_ADMIN';
+export type UserRole = 'PLACEMENT_OFFICER' | 'SPR' | 'STUDENT';
 
 export type TierType = 'DREAM' | 'SUPER_DREAM' | 'CORE' | 'MASS';
 
@@ -112,6 +112,8 @@ export interface RoundStudent {
   attendanceTime?: string;
   markedBy?: string;
   panelNumber?: string;
+  /** Secret for this candidate's attendance link. Not sent to SPRs. */
+  scanToken?: string;
 }
 
 export interface SPR {

@@ -1,14 +1,14 @@
 # UPES Placement Portal
 
 Placement cell portal for companies, drives, interview rounds, QR attendance and SPR duty rotation.
-React + Vite front end, one Vercel Function (`/api/state`), and a Supabase Postgres database.
+React + Vite front end, Vercel Functions in `api/`, and a Supabase Postgres database.
 
 ## Run locally
 
 ```sh
 npm install
 cp .env.example .env.local   # then fill in the Supabase connection strings
-npm run db:setup             # creates tables; loads sample data if the database is empty
+npm run db:setup             # creates or updates tables; loads sample data if empty
 npm run dev
 ```
 
@@ -26,16 +26,35 @@ On Vercel, connect a Supabase database to the project (Storage tab). That sets `
 - Attendance is counted in the database, so simultaneous or repeated scans count each candidate once.
 - Row level security blocks Supabase's public API. Only the server function can reach the tables.
 
-## Access
+## Accounts
 
-**There is no login.** Anyone with the URL can view and change all data, whichever role is shown.
-Add authentication before storing real student records.
+| Who | Signs in with | Can see and do |
+| --- | --- | --- |
+| Officer | Email | Everything, including accounts |
+| SPR | SAP ID | Their own duties; mark shortlisted candidates present in those rounds |
+| Student | SAP ID | Their own record, rounds and offers; accept an offer |
+
+Someone who is both a student and an SPR switches between the two from the menu at the top right.
+Permissions are enforced in `server/store.ts`, not just hidden on screen.
+
+Create the first officer from a computer that has `.env.local`. It prints a one-time link for choosing a password:
+
+```sh
+npm run officer:invite -- someone@example.com "Full Name"
+```
+
+Add everyone else under **Accounts** in the portal. Forgotten password? Create a new setup link there.
+
+Attendance links work without signing in. Each one belongs to one candidate in one round, and only counts
+together with the QR code shown at the venue.
 
 ## Tests
 
-`npm test` runs the API against a local Postgres. It refuses to run on a remote database.
+`npm test` runs the API against a local Postgres and resets its student accounts. It refuses to run on a remote database.
 
 ```sh
-POSTGRES_URL=postgres://postgres:password@localhost:5432/postgres npm run db:setup
-POSTGRES_URL=postgres://postgres:password@localhost:5432/postgres npm test
+# Set both, or db:setup falls back to the live database in .env.local
+export POSTGRES_URL=postgres://postgres:password@localhost:5432/postgres
+export POSTGRES_URL_NON_POOLING=$POSTGRES_URL
+npm run db:setup && npm test
 ```

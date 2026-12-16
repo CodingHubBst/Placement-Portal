@@ -1,6 +1,7 @@
 /** Creates the tables, then loads the sample data if the database is empty. */
 import { readFile } from 'node:fs/promises';
-import { connect, insertRows } from '../server/store.js';
+import { connect } from '../server/db.js';
+import { insertRows } from '../server/store.js';
 import type { TableName } from '../server/tables.js';
 import * as seed from '../src/mock/mockData.js';
 
@@ -15,7 +16,7 @@ try {
       companies: seed.initialCompanies,
       drives: seed.initialDrives,
       rounds: seed.initialRounds,
-      roundStudents: seed.initialRoundStudents,
+      roundStudents: seed.initialRoundStudents.map((s) => ({ ...s, scanToken: crypto.randomUUID() })),
       sprs: seed.initialSPRs,
       sprCycles: [{ key: 'current', ...seed.initialSPRCycle }],
       dutyAssignments: seed.initialDutyAssignments,

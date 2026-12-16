@@ -3,9 +3,9 @@ import { usePortal } from '../../context/PortalContext';
 import { UserCheck, CheckCircle2, RotateCw, Calendar, MapPin, Clock, ArrowLeftRight } from 'lucide-react';
 
 export const SPRPortalView: React.FC = () => {
-  const { dutyAssignments, acceptDuty, markAttendance, rounds } = usePortal();
+  const { user, sprs, sprCycle, dutyAssignments, markAttendance, rounds } = usePortal();
   const [candidateSapInput, setCandidateSapInput] = useState('');
-  const [selectedRoundId, setSelectedRoundId] = useState(rounds[1]?.id || rounds[0]?.id || '');
+  const [selectedRoundId, setSelectedRoundId] = useState(rounds[0]?.id || '');
   const [verifyResult, setVerifyResult] = useState<{ success: boolean; message: string } | null>(null);
 
   const handleVerifyCandidate = (e: React.FormEvent) => {
@@ -23,7 +23,7 @@ export const SPRPortalView: React.FC = () => {
       <div className="bg-[#0B132B] rounded-3xl p-8 text-white shadow-xl flex flex-col md:flex-row items-center justify-between gap-6 border border-slate-800">
         <div className="space-y-2">
           <div className="text-xs font-bold uppercase tracking-widest text-emerald-400">
-            SPR DESK — Welcome, Tanya Kapoor
+            SPR DESK — Welcome, {user.name}
           </div>
           <h2 className="text-3xl font-extrabold tracking-tight">Student Placement Representative</h2>
           <p className="text-sm text-slate-300">
@@ -34,11 +34,11 @@ export const SPRPortalView: React.FC = () => {
         <div className="flex items-center space-x-6 border-t md:border-t-0 md:border-l border-slate-800 pt-4 md:pt-0 md:pl-8 text-center">
           <div>
             <span className="text-[10px] text-slate-400 font-bold uppercase">Total Duties</span>
-            <div className="text-2xl font-extrabold text-white mt-0.5">7</div>
+            <div className="text-2xl font-extrabold text-white mt-0.5">{sprs[0]?.totalDuties ?? 0}</div>
           </div>
           <div>
             <span className="text-[10px] text-slate-400 font-bold uppercase">Current Cycle</span>
-            <div className="text-2xl font-extrabold text-amber-400 mt-0.5">7/60</div>
+            <div className="text-2xl font-extrabold text-amber-400 mt-0.5">{sprCycle.usedSprCount}/{sprCycle.totalSprsInPool}</div>
           </div>
         </div>
       </div>
@@ -50,6 +50,7 @@ export const SPRPortalView: React.FC = () => {
           <h3 className="text-lg font-extrabold text-slate-900">Upcoming Duties</h3>
 
           <div className="space-y-4">
+            {dutyAssignments.length === 0 && <p className="text-xs text-slate-500">You have no duties assigned.</p>}
             {dutyAssignments.map((duty) => (
               <div key={duty.id} className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
                 <div className="flex items-start justify-between">

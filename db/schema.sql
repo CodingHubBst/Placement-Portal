@@ -191,3 +191,31 @@ alter table duty_assignments enable row level security;
 alter table offers enable row level security;
 alter table audit_logs enable row level security;
 alter table portal_meta enable row level security;
+
+-- Secret in each candidate's attendance link. It identifies them without signing in.
+alter table round_students add column if not exists scan_token text default gen_random_uuid()::text;
+create unique index if not exists round_students_scan_token_idx on round_students (scan_token);
+
+-- Officers sign in with an email address; students and SPRs with their SAP ID.
+create table if not exists accounts (
+  login text primary key,
+  name text not null,
+  is_officer boolean not null default false,
+  sap_id text,
+  password_hash text,
+  invite_hash text unique,
+  invite_expires_at timestamptz,
+  failed_attempts integer not null default 0,
+  attempts_since timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+create table if not exists sessions (
+  token_hash text primary key,
+  login text not null references accounts (login) on delete cascade,
+  expires_at timestamptz not null
+);
+create index if not exists sessions_login_idx on sessions (login);
+create index if not exists round_students_sap_id_idx on round_students (sap_id);
+create index if not exists duty_assignments_spr_id_idx on duty_assignments (spr_id);
+alter table accounts enable row level security;
+alter table sessions enable row level security;

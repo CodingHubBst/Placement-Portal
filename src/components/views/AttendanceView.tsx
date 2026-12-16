@@ -48,7 +48,9 @@ export const AttendanceView: React.FC = () => {
   };
 
   const handleCopyRosterLink = (studentSapId: string) => {
-    const scanUrl = generateCandidateAttendanceLink(selectedRoundId, studentSapId);
+    const scanUrl = generateCandidateAttendanceLink(
+      currentRoundStudents.find((s) => s.sapId === studentSapId)?.scanToken
+    );
     navigator.clipboard.writeText(scanUrl);
     setCopiedLinkId(studentSapId);
     setTimeout(() => setCopiedLinkId(null), 2000);

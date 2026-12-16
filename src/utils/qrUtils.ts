@@ -25,7 +25,7 @@ export function generateRoundQRToken(
     roundName,
     timestamp: now,
     expiresAt,
-    signature: `UPES-SEC-${roundId.slice(0, 4)}-PERMANENT`,
+    signature: `UPES-SEC-${roundId.slice(0, 4)}-${crypto.randomUUID()}`,
   };
 
   const tokenString = btoa(JSON.stringify(tokenData));

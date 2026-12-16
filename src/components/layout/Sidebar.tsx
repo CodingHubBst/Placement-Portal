@@ -9,6 +9,7 @@ import {
   BarChart3,
   Sliders,
   Sparkles,
+  Users,
 } from 'lucide-react';
 import { usePortal } from '../../context/PortalContext';
 
@@ -25,13 +26,14 @@ export const Sidebar: React.FC = () => {
   ];
 
   const workspaceNav = [
+    { id: 'accounts', label: 'Accounts', icon: Users },
     { id: 'settings', label: 'Portal settings', icon: Sliders },
   ];
 
   // If student or SPR role selected, show dedicated portal items
   if (currentRole === 'STUDENT') {
     return (
-      <aside className="w-64 bg-[#0B132B] text-white flex flex-col shrink-0 min-h-screen border-r border-slate-800">
+      <aside className="hidden md:flex w-64 bg-[#0B132B] text-white flex-col shrink-0 min-h-screen border-r border-slate-800">
         <div className="p-6 flex items-center space-x-3 border-b border-slate-800/60">
           <div className="w-10 h-10 bg-amber-500 rounded-xl flex items-center justify-center font-bold text-slate-950 text-xl shadow-lg shadow-amber-500/20">
             UP
@@ -77,7 +79,7 @@ export const Sidebar: React.FC = () => {
 
   if (currentRole === 'SPR') {
     return (
-      <aside className="w-64 bg-[#0B132B] text-white flex flex-col shrink-0 min-h-screen border-r border-slate-800">
+      <aside className="hidden md:flex w-64 bg-[#0B132B] text-white flex-col shrink-0 min-h-screen border-r border-slate-800">
         <div className="p-6 flex items-center space-x-3 border-b border-slate-800/60">
           <div className="w-10 h-10 bg-amber-500 rounded-xl flex items-center justify-center font-bold text-slate-950 text-xl shadow-lg shadow-amber-500/20">
             UP

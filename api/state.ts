@@ -1,37 +1,22 @@
-import { applyOperations, BadRequest, readState } from '../server/store.js';
+import { requireRole, type Role } from '../server/auth.js';
+import { BadRequest } from '../server/db.js';
+import { handler, json, readBody } from '../server/http.js';
+import { applyOperations, readState, type Operation } from '../server/store.js';
 
-const headers = { 'Cache-Control': 'no-store' };
-
-function failure(error: unknown) {
-  if (error instanceof BadRequest) return Response.json({ error: error.message }, { status: 400, headers });
-  console.error(error);
-  // Class 22/23 = bad values or broken constraints: retrying cannot help.
-  const code = (error as { code?: string })?.code ?? '';
-  if (/^2[23]/.test(code)) {
-    return Response.json({ error: 'The database rejected this change' }, { status: 400, headers });
-  }
-  return Response.json({ error: 'Database unavailable' }, { status: 503, headers });
-}
-
-/** Returns everything, or 204 when the caller's `since` version is still current. */
-export async function GET(request: Request) {
-  try {
-    const since = new URL(request.url, 'http://localhost').searchParams.get('since') ?? undefined;
-    const state = await readState(since);
-    return state ? Response.json(state, { headers }) : new Response(null, { status: 204, headers });
-  } catch (error) {
-    return failure(error);
-  }
-}
+/** Returns what the role may see, or 204 when the caller's `since` version is still current. */
+export const GET = handler(async (request) => {
+  const params = new URL(request.url, 'http://localhost').searchParams;
+  const role = params.get('role') as Role;
+  const user = await requireRole(request, role);
+  const state = await readState(role, user.sapId, params.get('since') ?? undefined);
+  return state ? json(state) : new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+});
 
 /** Applies a list of operations in one transaction. */
-export async function POST(request: Request) {
-  try {
-    const body = await request.json().catch(() => null);
-    if (!Array.isArray(body?.operations)) throw new BadRequest('Expected { operations: [] }');
-    await applyOperations(body.operations);
-    return Response.json({ ok: true }, { headers });
-  } catch (error) {
-    return failure(error);
-  }
-}
+export const POST = handler(async (request) => {
+  const body = await readBody(request);
+  const user = await requireRole(request, body.role);
+  if (!Array.isArray(body.operations)) throw new BadRequest('Expected { operations: [] }');
+  await applyOperations(body.operations as Operation[], user, body.role as Role);
+  return json({ ok: true });
+});

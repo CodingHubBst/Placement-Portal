@@ -245,7 +245,7 @@ export const RoundDetailsModal: React.FC<RoundDetailsModalProps> = ({
                         <td className="p-2.5 text-slate-500">{st.branch}</td>
                         <td className="p-2.5 font-mono text-[10px] text-amber-700">
                           <a
-                            href={generateCandidateAttendanceLink(round.id, st.sapId)}
+                            href={generateCandidateAttendanceLink(st.scanToken)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="underline hover:text-amber-900 font-bold"

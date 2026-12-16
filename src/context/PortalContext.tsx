@@ -15,9 +15,10 @@ import {
 import { allocateSPRsForRound } from '../utils/sprAllocationEngine';
 import { generateRoundQRToken } from '../utils/qrUtils';
 import {
-  diff, fetchState, RejectedError, sendOperations,
+  diff, fetchState, sendOperations,
   type Operation, type PortalData, type PortalSnapshot,
 } from '../lib/sync';
+import { RejectedError, type SignedInUser } from '../lib/api';
 
 const POLL_INTERVAL_MS = 4000;
 const RETRY_DELAY_MS = 3000;
@@ -41,8 +42,10 @@ export interface ComprehensiveCompanyPayload {
 }
 
 interface PortalContextType {
+  user: SignedInUser;
   currentRole: UserRole;
   setCurrentRole: (role: UserRole) => void;
+  signOut: () => void;
   activeTab: string;
   setActiveTab: (tab: string) => void;
   
@@ -85,13 +88,22 @@ interface PortalContextType {
 const PortalContext = createContext<PortalContextType | undefined>(undefined);
 
 interface PortalProviderProps {
+  user: SignedInUser;
+  role: UserRole;
+  onSwitchRole: (role: UserRole) => void;
+  onSignOut: () => void;
   children: React.ReactNode;
-  /** Keep picking up other people's changes. Off for student phones, which only submit a scan. */
-  live?: boolean;
 }
 
+const HOME_TAB: Record<UserRole, string> = {
+  PLACEMENT_OFFICER: 'command-center',
+  SPR: 'spr-dashboard',
+  STUDENT: 'student-dashboard',
+};
+
 /** Loads the shared data from the database before showing the portal. */
-export const PortalProvider: React.FC<PortalProviderProps> = ({ children, live = true }) => {
+export const PortalProvider: React.FC<PortalProviderProps> = (props) => {
+  const { role } = props;
   const [initial, setInitial] = useState<PortalSnapshot | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -100,7 +112,7 @@ export const PortalProvider: React.FC<PortalProviderProps> = ({ children, live =
     let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       try {
-        const state = await fetchState();
+        const state = await fetchState(role);
         if (active) setInitial(state);
       } catch {
         if (!active) return;
@@ -113,7 +125,7 @@ export const PortalProvider: React.FC<PortalProviderProps> = ({ children, live =
       active = false;
       clearTimeout(timer);
     };
-  }, []);
+  }, [role]);
 
   if (!initial) {
     return (
@@ -122,20 +134,19 @@ export const PortalProvider: React.FC<PortalProviderProps> = ({ children, live =
       </div>
     );
   }
-  return (
-    <LoadedPortalProvider initial={initial} live={live}>
-      {children}
-    </LoadedPortalProvider>
-  );
+  return <LoadedPortalProvider initial={initial} {...props} />;
 };
 
-const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; children: React.ReactNode }> = ({
+const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnapshot }> = ({
   initial,
-  live,
+  user,
+  role: currentRole,
+  onSwitchRole,
+  onSignOut,
   children,
 }) => {
-  const [currentRole, setCurrentRole] = useState<UserRole>('PLACEMENT_OFFICER');
-  const [activeTab, setActiveTab] = useState<string>('command-center');
+  const isOfficer = currentRole === 'PLACEMENT_OFFICER';
+  const [activeTab, setActiveTab] = useState<string>(HOME_TAB[currentRole]);
 
   const [students, setStudents] = useState<Student[]>(initial.data.students);
   const [companies, setCompanies] = useState<Company[]>(initial.data.companies);
@@ -147,11 +158,11 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
   const [dutyAssignments, setDutyAssignments] = useState<SPRDutyAssignment[]>(initial.data.dutyAssignments);
   const [offers, setOffers] = useState<Offer[]>(initial.data.offers);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(initial.data.auditLogs);
-  const [notifications] = useState<string[]>([
+  const [notifications] = useState<string[]>(isOfficer ? [
     'Season 2025-2026 is LIVE. 12 active drives running.',
     'Microsoft Round 2 Technical Interview is IN PROGRESS at Block B.',
     '4 rounds currently need SPR duty allocation.',
-  ]);
+  ] : []);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -189,13 +200,13 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
       const batch = queue.current;
       queue.current = [];
       try {
-        await sendOperations(batch);
+        await sendOperations(currentRole, batch);
         setSaveStatus('saving');
       } catch (error) {
         if (error instanceof RejectedError) {
           // Later edits may build on the refused one, so go back to what is really saved.
           setSaveError(error.message);
-          const state = await fetchState().catch(() => null);
+          const state = await fetchState(currentRole).catch(() => null);
           queue.current = [];
           if (state) adopt(state);
           else version.current = undefined; // the next poll reloads everything
@@ -208,7 +219,7 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
     }
     sending.current = false;
     setSaveStatus('saved');
-  }, [adopt]);
+  }, [adopt, currentRole]);
 
   const enqueue = useCallback(
     (operation: Operation) => {
@@ -221,19 +232,19 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
     [flush]
   );
 
-  // Save whatever the actions below changed.
+  // Save whatever the actions below changed. Only officers may edit records directly;
+  // SPRs and students send specific requests that the server carries out.
   useEffect(() => {
     const current: PortalData = {
       students, companies, drives, rounds, roundStudents, sprs, sprCycles, dutyAssignments, offers, auditLogs,
     };
     const operation = diff(synced.current, current);
     synced.current = current;
-    if (operation) enqueue(operation);
-  }, [students, companies, drives, rounds, roundStudents, sprs, sprCycles, dutyAssignments, offers, auditLogs, enqueue]);
+    if (operation && isOfficer) enqueue(operation);
+  }, [students, companies, drives, rounds, roundStudents, sprs, sprCycles, dutyAssignments, offers, auditLogs, enqueue, isOfficer]);
 
   // Pick up changes made on other devices.
   useEffect(() => {
-    if (!live) return;
     let active = true;
     let polling = false;
     const poll = async () => {
@@ -241,7 +252,7 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
       polling = true;
       const editsAtStart = edits.current;
       try {
-        const state = await fetchState(version.current);
+        const state = await fetchState(currentRole, version.current);
         // Skip if something was edited meanwhile; the next poll will include it.
         if (state && active && !sending.current && edits.current === editsAtStart) adopt(state);
       } catch {
@@ -257,7 +268,7 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
       clearInterval(timer);
       document.removeEventListener('visibilitychange', poll);
     };
-  }, [adopt, live]);
+  }, [adopt, currentRole]);
 
   // Warn before closing the tab with unsaved work.
   useEffect(() => {
@@ -271,7 +282,7 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
     const newLog: AuditLog = {
       id: `log-${crypto.randomUUID()}`,
       timestamp: new Date().toLocaleString(),
-      actorName: currentRole === 'PLACEMENT_OFFICER' ? 'Rhea Kapoor (PO)' : currentRole,
+      actorName: user.name,
       actorRole: currentRole,
       action,
       details,
@@ -481,6 +492,7 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
       branch: st.branch,
       shortlistStatus: 'SHORTLISTED',
       attendanceStatus: 'PENDING',
+      scanToken: crypto.randomUUID(),
       panelNumber: `Panel ${(i % 4) + 1} (Room ${(i % 4) + 101})`,
     }));
 
@@ -502,6 +514,8 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
       branch: st.branch,
       shortlistStatus: 'SHORTLISTED',
       attendanceStatus: 'PENDING',
+      // Keep links that were already sent out working when the list is uploaded again.
+      scanToken: roundStudents.find((rs) => rs.roundId === roundId && rs.sapId === st.sapId)?.scanToken ?? crypto.randomUUID(),
       panelNumber: `Panel ${(i % 4) + 1} (Room ${(i % 4) + 101})`,
     }));
 
@@ -550,7 +564,8 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
 
   const markAttendance = (roundId: string, sapId: string, method: string = 'SELF_QR_SCAN', candidateName?: string) => {
     const student = students.find((s) => s.sapId === sapId);
-    const resolvedName = candidateName || student?.name || `Candidate ${sapId}`;
+    const listed = roundStudents.find((rs) => rs.sapId === sapId && rs.roundId === roundId);
+    const resolvedName = candidateName || student?.name || listed?.studentName || `Candidate ${sapId}`;
 
     const roundStudentIndex = roundStudents.findIndex(
       (rs) => rs.sapId === sapId && (rs.roundId === roundId || !roundId)
@@ -565,8 +580,10 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
       }
 
       recordAttendance({ ...currentRecord, attendanceStatus: 'PRESENT', attendanceTime: nowTime, markedBy: method });
+    } else if (!isOfficer) {
+      return { success: false, message: `SAP ID ${sapId} is not on the shortlist for this round.` };
     } else {
-      // Dynamic fallback record so any valid candidate can mark attendance seamlessly
+      // Officers can add a candidate who was not on the shortlist
       recordAttendance({
         roundId: roundId || rounds[0]?.id || 'rnd-1',
         studentId: student?.id || `st-${sapId}`,
@@ -580,6 +597,7 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
         attendanceTime: nowTime,
         markedBy: method,
         panelNumber: 'Panel 1',
+        scanToken: crypto.randomUUID(),
       });
     }
 
@@ -729,6 +747,7 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
   const acceptOffer = (offerId: string) => {
     const offer = offers.find((o) => o.id === offerId);
     if (!offer) return;
+    enqueue({ type: 'acceptOffer', offerId });
 
     setOffers((prev) =>
       prev.map((o) => (o.id === offerId ? { ...o, status: 'ACCEPTED' } : o))
@@ -776,8 +795,10 @@ const LoadedPortalProvider: React.FC<{ initial: PortalSnapshot; live: boolean; c
   return (
     <PortalContext.Provider
       value={{
+        user,
         currentRole,
-        setCurrentRole,
+        setCurrentRole: onSwitchRole,
+        signOut: onSignOut,
         activeTab,
         setActiveTab,
         students,

@@ -1,6 +1,7 @@
 import type {
   Student, Company, Drive, Round, RoundStudent, SPR, SPRCycle, SPRDutyAssignment, Offer, AuditLog,
 } from '../types';
+import { post, request, type SignInRole } from './api';
 
 /** All shared data, shaped exactly as the API sends it. */
 export interface PortalData {
@@ -29,7 +30,8 @@ interface TableChange {
 }
 export type Operation =
   | { type: 'changes'; tables: Partial<Record<keyof PortalData, TableChange>> }
-  | { type: 'attendance'; record: RoundStudent };
+  | { type: 'attendance'; record: RoundStudent }
+  | { type: 'acceptOffer'; offerId: string };
 
 const keyOf = (table: keyof PortalData, row: Row): string[] =>
   table === 'roundStudents'
@@ -81,27 +83,12 @@ export function diff(before: PortalData, after: PortalData): Operation | null {
   return Object.keys(tables).length ? { type: 'changes', tables } : null;
 }
 
-/** The server rejected a change; sending it again cannot succeed. */
-export class RejectedError extends Error {}
-
-async function request(url: string, init?: RequestInit) {
-  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(20000) });
-  if (response.ok) return response;
-  const body = await response.json().catch(() => null);
-  const message = body?.error ?? `Request failed (${response.status})`;
-  throw response.status >= 400 && response.status < 500 ? new RejectedError(message) : new Error(message);
-}
-
 /** Resolves to null when nothing changed since `since`. */
-export async function fetchState(since?: string): Promise<PortalSnapshot | null> {
-  const response = await request(`/api/state${since ? `?since=${encodeURIComponent(since)}` : ''}`);
+export async function fetchState(role: SignInRole, since?: string): Promise<PortalSnapshot | null> {
+  const params = new URLSearchParams({ role, ...(since && { since }) });
+  const response = await request(`/api/state?${params}`);
   return response.status === 204 ? null : response.json();
 }
 
-export async function sendOperations(operations: Operation[]) {
-  await request('/api/state', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ operations }),
-  });
-}
+export const sendOperations = (role: SignInRole, operations: Operation[]) =>
+  post('/api/state', { role, operations });
