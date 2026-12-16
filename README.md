@@ -39,6 +39,13 @@ Off until an officer or the SPR on duty sets the location of every venue of the 
 After that, a scan only counts within the chosen distance of one of them (150 m by default, plus up to 100 m for GPS error). The phone reports its
 own position, so this deters sharing the QR code but cannot stop someone who fakes their GPS.
 
+## Wi-Fi check
+
+Off until an officer or the SPR on duty turns it on from a device connected to the venue's Wi-Fi. Browsers cannot
+read a Wi-Fi name, so the server compares public internet addresses (`server/network.ts`). Everyone on the campus
+network usually shares one, so this shows a phone is on campus, not in which room. If the campus uses several
+addresses, add each one. It can be combined with the location check; then both have to pass.
+
 ## Accounts
 
 | Who | Signs in with | Can see and do |

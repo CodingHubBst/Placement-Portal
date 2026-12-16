@@ -1,6 +1,7 @@
 import { requireRole, type Role } from '../server/auth.js';
 import { BadRequest } from '../server/db.js';
 import { handler, json, readBody } from '../server/http.js';
+import { networkOf } from '../server/network.js';
 import { applyOperations, readState, type Operation } from '../server/store.js';
 
 /** Returns what the role may see, or 204 when the caller's `since` version is still current. */
@@ -17,6 +18,6 @@ export const POST = handler(async (request) => {
   const body = await readBody(request);
   const user = await requireRole(request, body.role);
   if (!Array.isArray(body.operations)) throw new BadRequest('Expected { operations: [] }');
-  await applyOperations(body.operations as Operation[], user, body.role as Role);
+  await applyOperations(body.operations as Operation[], user, body.role as Role, networkOf(request));
   return json({ ok: true });
 });

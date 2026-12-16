@@ -48,6 +48,7 @@ export const TABLES = {
         capacity qrToken qrExpiresAt geoFenceEnabled geoRadius status sprsNeeded totalShortlisted attendedCount absentCount`),
       assignedSprIds: 'json',
       venueLocations: 'json',
+      allowedNetworks: 'json',
     },
   },
   roundStudents: {

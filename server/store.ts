@@ -32,7 +32,7 @@ function visibleTo(sql: Sql, role: Role, sapId: string | null): Partial<Record<T
     // Without qrToken: a student has to be at the venue to scan it.
     rounds: {
       where: sql`id in (select round_id from round_students where sap_id = ${sapId})`,
-      hide: ['qrToken', 'assignedSprIds', 'venueLocations'],
+      hide: ['qrToken', 'assignedSprIds', 'venueLocations', 'allowedNetworks'],
     },
     roundStudents: { where: sql`sap_id = ${sapId}`, hide: ['markedBy'] },
   };
@@ -123,7 +123,8 @@ export interface TableChange {
 export type Operation =
   | { type: 'changes'; tables: Partial<Record<TableName, TableChange>> }
   | { type: 'attendance'; record: Row }
-  | { type: 'venueLocation'; roundId: string; venue: string; latitude: number; longitude: number };
+  | { type: 'venueLocation'; roundId: string; venue: string; latitude: number; longitude: number }
+  | { type: 'allowNetwork'; roundId: string };
 
 async function writeLog(sql: Sql, user: Pick<User, 'name'>, role: Role, action: string, details: string) {
   await insertRows(sql, 'auditLogs', [{
@@ -213,6 +214,18 @@ async function setVenueLocation(sql: Sql, op: Operation & { type: 'venueLocation
   await writeLog(sql, user, role, 'VENUE_LOCATION_SET', `Set the location of ${op.venue} for ${round.company_name} ${round.name}.`);
 }
 
+/** Accepts scans from the connection this request came from, so it has to be sent over the venue's Wi-Fi. */
+async function allowNetwork(sql: Sql, roundId: unknown, network: string | null, user: User, role: Role) {
+  if (typeof roundId !== 'string') throw new BadRequest('A round is required');
+  if (!network) throw new BadRequest('Could not tell which network you are on');
+  if (role === 'SPR') await requireDuty(sql, roundId, user);
+  const [round] = await sql`
+    update rounds set allowed_networks = (coalesce(allowed_networks, '[]'::jsonb) - ${network}::text) || ${sql.json([network])}
+    where id = ${roundId} returning company_name, name`;
+  if (!round) throw new BadRequest('This round no longer exists');
+  await writeLog(sql, user, role, 'NETWORK_ALLOWED', `Allowed network ${network} for ${round.company_name} ${round.name}.`);
+}
+
 async function applyAttendance(sql: Sql, record: Row, user: User, role: Role) {
   const { roundId, sapId } = record;
   if (typeof roundId !== 'string' || typeof sapId !== 'string' || !roundId || !sapId) {
@@ -237,7 +250,7 @@ async function applyAttendance(sql: Sql, record: Row, user: User, role: Role) {
   await markPresent(sql, roundId, sapId, typeof record.markedBy === 'string' ? record.markedBy : 'OFFICER');
 }
 
-export async function applyOperations(operations: Operation[], user: User, role: Role) {
+export async function applyOperations(operations: Operation[], user: User, role: Role, network: string | null) {
   await db().begin(async (tx) => {
     // Taking this row first also serialises writers, so saves never interleave.
     await tx`update portal_meta set version = version + 1 where id = 1`;
@@ -248,6 +261,8 @@ export async function applyOperations(operations: Operation[], user: User, role:
         await applyAttendance(tx, op.record, user, role);
       } else if (op?.type === 'venueLocation' && role === 'SPR') {
         await setVenueLocation(tx, op, user, role);
+      } else if (op?.type === 'allowNetwork' && role !== 'STUDENT') {
+        await allowNetwork(tx, op.roundId, network, user, role);
       } else {
         throw new BadRequest('This action is not allowed');
       }
@@ -259,7 +274,7 @@ async function findScan(sql: Sql, token: unknown) {
   const [row] = typeof token === 'string' && token.length >= 20
     ? await sql`
         select rs.round_id, rs.sap_id, rs.student_name, rs.attendance_status, r.qr_token, r.company_name,
-          r.geo_fence_enabled, r.venue, r.venue_locations, r.geo_radius, r.name as round_name
+          r.geo_fence_enabled, r.venue, r.venue_locations, r.geo_radius, r.allowed_networks, r.name as round_name
         from round_students rs join rounds r on r.id = rs.round_id where rs.scan_token = ${token}`
     : [];
   if (!row) throw new BadRequest('This attendance link is not valid');
@@ -302,33 +317,40 @@ function checkLocation(row: postgres.Row, location: unknown) {
   return `QR scan, ${Math.round(distance)} m from ${nearest.name}`;
 }
 
-const scanView = (row: postgres.Row) => ({
+const isWrongNetwork = (row: postgres.Row, network: string | null) =>
+  row.allowed_networks?.length > 0 && !row.allowed_networks.includes(network);
+
+const scanView = (row: postgres.Row, network: string | null) => ({
   studentName: row.student_name,
   sapId: row.sap_id,
   companyName: row.company_name,
   roundName: row.round_name,
+  wrongNetwork: isWrongNetwork(row, network),
   needsLocation: fencedVenues(row).length > 0,
   present: ['PRESENT', 'MANUALLY_MARKED'].includes(row.attendance_status),
 });
 
-export async function readScan(token: unknown) {
-  return scanView(await findScan(db(), token));
+export async function readScan(token: unknown, network: string | null) {
+  return scanView(await findScan(db(), token), network);
 }
 
 /** The private link says who the student is; the venue QR code shows they are in the room. */
-export async function submitScan(token: unknown, qr: unknown, location?: unknown) {
+export async function submitScan(token: unknown, qr: unknown, network: string | null, location?: unknown) {
   return db().begin(async (tx) => {
     const row = await findScan(tx, token);
     if (typeof qr !== 'string' || qr !== row.qr_token) {
       throw new BadRequest('That is not the QR code for this round');
     }
-    const alreadyPresent = scanView(row).present;
-    const method = alreadyPresent ? '' : checkLocation(row, location);
+    const view = scanView(row, network);
+    if (view.wrongNetwork && !view.present) {
+      throw new BadRequest('Connect your phone to the venue Wi-Fi, turn off mobile data and VPN, and scan again');
+    }
+    const method = view.present ? '' : checkLocation(row, location) + (row.allowed_networks?.length > 0 ? ', on venue Wi-Fi' : '');
     if (await markPresent(tx, row.round_id, row.sap_id, method)) {
       await writeLog(tx, { name: row.student_name }, 'STUDENT', 'ATTENDANCE_MARKED',
         `Attendance marked for ${row.student_name} (${row.sap_id}): ${method}.`);
       await tx`update portal_meta set version = version + 1 where id = 1`;
     }
-    return { ...scanView(row), present: true };
+    return { ...view, present: true };
   });
 }

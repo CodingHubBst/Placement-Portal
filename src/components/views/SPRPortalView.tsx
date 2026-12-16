@@ -3,7 +3,7 @@ import { usePortal } from '../../context/PortalContext';
 import { Calendar, MapPin } from 'lucide-react';
 import { today } from '../../utils/sprAllocationEngine';
 import { LiveBadge, RoundBlocks } from '../RoundBlocks';
-import { VenueLocation } from '../RoundDutyPanel';
+import { VenueLocation, VenueWifi } from '../RoundDutyPanel';
 
 export const SPRPortalView: React.FC = () => {
   const { user, sprs, sprCycle, dutyAssignments, markAttendance, rounds } = usePortal();
@@ -93,7 +93,12 @@ export const SPRPortalView: React.FC = () => {
                   </div>
                 </div>
 
-                {round && !isDone && <VenueLocation round={round} venues={[duty.venue]} />}
+                {round && !isDone && (
+                  <>
+                    <VenueLocation round={round} venues={[duty.venue]} />
+                    <VenueWifi round={round} />
+                  </>
+                )}
               </div>
               );
             })}

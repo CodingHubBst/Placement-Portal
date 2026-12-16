@@ -242,7 +242,7 @@ test('attendance links need the right QR code and count once', async () => {
     roundStudents: { insert: [{ roundId: id, studentId: 'x', sapId: 'x', studentName: 'X', shortlistStatus: 'SHORTLISTED', attendanceStatus: 'PENDING', scanToken: token }] },
   } }]);
   const submit = (body: object) => call(scanApi, '/api/scan', '', body);
-  assert.deepEqual(Object.keys((await (await submit({ token })).json()) as object).sort(), ['companyName', 'needsLocation', 'present', 'roundName', 'sapId', 'studentName']);
+  assert.deepEqual(Object.keys((await (await submit({ token })).json()) as object).sort(), ['companyName', 'needsLocation', 'present', 'roundName', 'sapId', 'studentName', 'wrongNetwork']);
   for (const body of [{ token: 'x' }, { token: null }, { token: { a: 1 } }, { token, qr: 'wrong-code' }, { token, qr: '' }, { token, qr: null }]) {
     assert.equal((await submit(body)).status, 400, JSON.stringify(body));
   }
@@ -284,6 +284,35 @@ test('with the location check on, only phones near one of the venues count', asy
   assert.equal((await submit(2, { latitude: north(200), longitude: 78, accuracy: 60 })).status, 200);
   const marked = (await load()).data.roundStudents.find((r) => r.roundId === id && r.sapId === '1')!;
   assert.equal(marked.markedBy, 'QR scan, 40 m from Hall A');
+  await post([{ type: 'changes', tables: { rounds: { delete: [[id]] } } }]);
+});
+
+test('with the Wi-Fi check on, only phones on an allowed network count', async () => {
+  const base = (await load()).data;
+  const id = `wifi-round-${stamp}`;
+  const token = (n: number) => `wifi-private-link-${stamp}-${n}`;
+  await post([{ type: 'changes', tables: {
+    rounds: { insert: [{ ...base.rounds[0], id, qrToken: 'wifi-qr', attendedCount: 0, geoFenceEnabled: false }] },
+    roundStudents: { insert: [1, 2].map((n) => ({ roundId: id, studentId: `${n}`, sapId: `${n}`, studentName: 'X', shortlistStatus: 'SHORTLISTED', attendanceStatus: 'PENDING', scanToken: token(n) })) },
+  } }]);
+  const from = (ip: string | null, path: string, body: object, cookie = '') =>
+    new Request(`http://localhost${path}`, { method: 'POST', headers: { cookie, ...(ip && { 'x-real-ip': ip }) }, body: JSON.stringify(body) });
+  const submit = (n: number, ip: string | null, extra = {}) => scanApi.POST(from(ip, '/api/scan', { token: token(n), qr: 'wifi-qr', ...extra }));
+  const wrong = async (ip: string) => ((await (await scanApi.POST(from(ip, '/api/scan', { token: token(1) }))).json()) as { wrongNetwork: boolean }).wrongNetwork;
+  const allow = (ip: string | null) => POST(from(ip, '/api/state', { role: 'PLACEMENT_OFFICER', operations: [{ type: 'allowNetwork', roundId: id }] }, officer));
+
+  assert.equal(await wrong('49.1.1.1'), false);
+  assert.equal((await allow(null)).status, 400);
+  assert.deepEqual((await Promise.all(['103.5.5.5', '103.5.5.5', '2401:4900:1:2:aaaa::1'].map(allow))).map((r) => r.status), [200, 200, 200]);
+  assert.deepEqual([...(await load()).data.rounds.find((r) => r.id === id)!.allowedNetworks!].sort(), ['103.5.5.5', '2401:4900:1:2::/64']);
+
+  assert.equal(await wrong('49.1.1.1'), true);
+  assert.equal(await wrong('103.5.5.5'), false);
+  for (const ip of ['49.1.1.1', '2401:4900:1:3::1', 'nonsense', null]) assert.equal((await submit(1, ip)).status, 400, `${ip}`);
+  assert.equal((await submit(1, '49.1.1.1', { network: '103.5.5.5' })).status, 400);
+  assert.equal((await submit(1, '::ffff:103.5.5.5')).status, 200);
+  assert.equal((await submit(2, '2401:4900:1:2:bbbb:0:0:9')).status, 200);
+  assert.equal((await load()).data.roundStudents.find((r) => r.roundId === id)!.markedBy, 'QR scan, on venue Wi-Fi');
   await post([{ type: 'changes', tables: { rounds: { delete: [[id]] } } }]);
 });
 

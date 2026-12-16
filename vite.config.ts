@@ -21,7 +21,10 @@ function localApi(): Plugin {
           const response: Response = await api[req.method === 'POST' ? 'POST' : 'GET'](
             new Request(`http://localhost${req.originalUrl}`, {
               method: req.method,
-              headers: { cookie: req.headers.cookie ?? '' },
+              headers: {
+                cookie: req.headers.cookie ?? '',
+                'x-real-ip': String(req.headers['x-real-ip'] ?? req.socket.remoteAddress),
+              },
               body: chunks.length ? Buffer.concat(chunks) : undefined,
             })
           );

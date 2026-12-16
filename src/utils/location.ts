@@ -33,3 +33,7 @@ export async function venuePosition(): Promise<Position> {
   }
   return position;
 }
+
+/** Only some browsers (mainly Chrome on Android) say; others count as "not known to be". */
+export const onMobileData = () =>
+  (navigator as Navigator & { connection?: { type?: string } }).connection?.type === 'cellular';

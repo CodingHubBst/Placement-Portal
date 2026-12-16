@@ -96,6 +96,8 @@ export interface Round {
   /** By venue name. */
   venueLocations?: Record<string, { latitude: number; longitude: number }>;
   geoRadius?: number;
+  /** Internet connections scans are accepted from. Empty or missing: any. */
+  allowedNetworks?: string[];
   status: 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED';
   assignedSprIds: string[];
   sprsNeeded?: number;

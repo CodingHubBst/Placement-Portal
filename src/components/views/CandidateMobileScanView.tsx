@@ -13,6 +13,8 @@ interface Scan {
   present: boolean;
   /** This round only accepts scans made near the venue. */
   needsLocation: boolean;
+  /** This round only accepts scans from the venue Wi-Fi, and the phone is not on it. */
+  wrongNetwork: boolean;
 }
 
 /** Opened from a student's private link, without signing in. The server checks both the link and the QR code. */
@@ -21,6 +23,7 @@ export const CandidateMobileScanView: React.FC<{ token: string }> = ({ token }) 
   const [linkError, setLinkError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [cameraStatus, setCameraStatus] = useState<'STARTING' | 'ACTIVE' | 'ERROR'>('STARTING');
+  const [networkChecks, setNetworkChecks] = useState(0);
   const [locationError, setLocationError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -42,7 +45,7 @@ export const CandidateMobileScanView: React.FC<{ token: string }> = ({ token }) 
       active = false;
       clearTimeout(timer);
     };
-  }, [token]);
+  }, [token, networkChecks]);
 
   const needsLocation = scan?.needsLocation === true && !scan.present;
 
@@ -61,6 +64,15 @@ export const CandidateMobileScanView: React.FC<{ token: string }> = ({ token }) 
   useEffect(() => {
     if (needsLocation) void locate();
   }, [needsLocation, locate]);
+
+  // After changing Wi-Fi in the phone's settings, coming back to this page checks again.
+  const wrongNetwork = scan?.wrongNetwork === true && !scan.present;
+  useEffect(() => {
+    if (!wrongNetwork) return;
+    const recheck = () => !document.hidden && setNetworkChecks((n) => n + 1);
+    document.addEventListener('visibilitychange', recheck);
+    return () => document.removeEventListener('visibilitychange', recheck);
+  }, [wrongNetwork]);
 
   /** Returns true once the server has recorded the attendance. */
   const submit = useCallback(
@@ -196,6 +208,13 @@ export const CandidateMobileScanView: React.FC<{ token: string }> = ({ token }) 
                 </div>
               )}
             </div>
+
+            {wrongNetwork && (
+              <div role="alert" className="text-xs font-medium text-rose-700">
+                Connect your phone to the venue Wi-Fi, and turn off mobile data and VPN.
+                <button onClick={() => setNetworkChecks((n) => n + 1)} className="block mt-1 font-bold underline cursor-pointer">I am connected, check again</button>
+              </div>
+            )}
 
             {needsLocation && (
               <div className={`text-xs font-medium ${locationError ? 'text-rose-700' : 'text-slate-600'}`}>

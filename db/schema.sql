@@ -232,3 +232,5 @@ alter table rounds add column if not exists venue_locations jsonb;
 update rounds set venue_locations = jsonb_build_object(venue, jsonb_build_object('latitude', latitude, 'longitude', longitude)),
   latitude = null, longitude = null
   where latitude is not null and longitude is not null and venue_locations is null;
+-- Public addresses of the venue's Wi-Fi. When not empty, scans from any other connection are refused.
+alter table rounds add column if not exists allowed_networks jsonb;

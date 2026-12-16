@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { MapPin, Shuffle, X } from 'lucide-react';
+import { MapPin, Shuffle, Wifi, X } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import type { Round, SPR } from '../types';
 import { isBusy } from '../utils/sprAllocationEngine';
-import { venuePosition } from '../utils/location';
+import { onMobileData, venuePosition } from '../utils/location';
 import { isLocationCheckOn, venuesOf } from '../utils/venues';
 
 const cardClass = 'bg-white p-6 rounded-3xl border border-slate-100 shadow-sm space-y-3 text-sm';
@@ -132,6 +132,44 @@ export const VenueLocation: React.FC<{ round: Round; venues?: string[] }> = ({ r
   );
 };
 
+/** Accepts scans only from the venue's Wi-Fi. Set from a device connected to it. */
+export const VenueWifi: React.FC<{ round: Round }> = ({ round }) => {
+  const { allowMyNetwork, removeNetwork, currentRole } = usePortal();
+  const [status, setStatus] = useState<string | null>(null);
+  const networks = round.allowedNetworks ?? [];
+
+  const useThisNetwork = () => {
+    if (onMobileData()) {
+      setStatus('This device is on mobile data. Connect it to the venue Wi-Fi first.');
+      return;
+    }
+    if (!window.confirm('Is this device connected to the venue Wi-Fi now, with mobile data and VPN off? Only candidates on the same Wi-Fi will be able to mark attendance.')) return;
+    allowMyNetwork(round.id);
+    setStatus('Saved. It shows here in a few seconds.');
+  };
+
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="flex items-center gap-2 font-extrabold text-slate-900"><Wifi className="w-4 h-4" /> Wi-Fi check: {networks.length > 0 ? 'on' : 'off'}</div>
+      <p className="text-xs text-slate-600">
+        {networks.length > 0
+          ? 'Candidates must be connected to this Wi-Fi to mark attendance.'
+          : 'Connect this device to the venue Wi-Fi, then set it here. Candidates will then need to be on the same Wi-Fi.'}
+      </p>
+      {networks.map((network) => (
+        <div key={network} className="flex items-center gap-2 text-xs font-bold text-slate-700">
+          {network}
+          {currentRole === 'PLACEMENT_OFFICER' && (
+            <button aria-label={`Remove network ${network}`} onClick={() => { removeNetwork(round.id, network); setStatus(null); }} className="p-1 rounded-full hover:bg-slate-100 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
+          )}
+        </div>
+      ))}
+      <button onClick={useThisNetwork} className={linkClass}>{networks.length > 0 ? 'Add the Wi-Fi I am on' : 'Use the Wi-Fi I am on'}</button>
+      {status && <p role="status" className="text-xs font-bold text-slate-700">{status}</p>}
+    </div>
+  );
+};
+
 export const RoundInfoPanel: React.FC<{ round: Round }> = ({ round }) => (
   <div className={cardClass}>
     <div>
@@ -139,5 +177,6 @@ export const RoundInfoPanel: React.FC<{ round: Round }> = ({ round }) => (
       <div className="text-xs text-slate-600">{round.date}, {round.startTime} to {round.endTime}</div>
     </div>
     <VenueLocation round={round} />
+    <VenueWifi round={round} />
   </div>
 );

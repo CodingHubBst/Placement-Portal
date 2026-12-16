@@ -69,6 +69,9 @@ interface PortalContextType {
   deleteRound: (roundId: string) => void;
   /** Saves where a venue is and turns the attendance distance check on. */
   setVenueLocation: (roundId: string, venue: string, location: { latitude: number; longitude: number }) => void;
+  /** Only accept scans from the Wi-Fi this device is on. The server adds it, as it alone can see the address. */
+  allowMyNetwork: (roundId: string) => void;
+  removeNetwork: (roundId: string, network: string) => void;
   setLocationCheck: (roundId: string, changes: { geoFenceEnabled?: boolean; geoRadius?: number }) => void;
   /** Returns the round's new roster, including each candidate's attendance link secret. */
   uploadShortlistForRound: (roundId: string, shortlistedStudents: Student[]) => RoundStudent[];
@@ -442,6 +445,15 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     else enqueue({ type: 'venueLocation', roundId, venue, latitude, longitude });
   };
 
+  const allowMyNetwork = (roundId: string) => enqueue({ type: 'allowNetwork', roundId });
+
+  const removeNetwork = (roundId: string, network: string) => {
+    setRounds((prev) =>
+      prev.map((r) => (r.id === roundId ? { ...r, allowedNetworks: r.allowedNetworks?.filter((n) => n !== network) } : r))
+    );
+    addAuditLog('NETWORK_REMOVED', `Removed network ${network} from round ${roundId}.`);
+  };
+
   const setLocationCheck = (roundId: string, changes: { geoFenceEnabled?: boolean; geoRadius?: number }) => {
     setRounds((prev) => prev.map((r) => (r.id === roundId ? { ...r, ...changes } : r)));
     addAuditLog('LOCATION_CHECK', `Changed the location check for round ${roundId}: ${JSON.stringify(changes)}.`);
@@ -712,6 +724,8 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
         deleteRound,
         setVenueLocation,
         setLocationCheck,
+        allowMyNetwork,
+        removeNetwork,
         uploadShortlistForRound,
         markAttendance,
         manualAttendanceOverride,
