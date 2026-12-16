@@ -7,9 +7,14 @@ import { RoundModal } from '../modals/RoundModal';
 import { LiveBadge, RoundBlocks } from '../RoundBlocks';
 import { DutyPanel, RoundInfoPanel } from '../RoundDutyPanel';
 import { CandidateTable } from '../CandidateTable';
-import { RoundStudent, Student } from '../../types';
+import type { RoundStudent } from '../../types';
+import { errorText, fetchSheet, saveSheet, type SavedSheet } from '../../lib/api';
+import { addAttendance, download, toCsv } from '../../utils/attendanceSheet';
+import type { Shortlist } from '../../utils/shortlist';
 import { afterPaint } from '../../utils/afterPaint';
 import { exportAnnotatedAttendanceExcel } from '../../utils/excelUtils';
+
+const baseName = (fileName: string) => fileName.replace(/\.\w+$/, '');
 
 export const AttendanceView: React.FC = () => {
   const {
@@ -22,6 +27,7 @@ export const AttendanceView: React.FC = () => {
   const [showQRModal, setShowQRModal] = useState(false);
   const [roundModal, setRoundModal] = useState<'add' | 'edit' | null>(null);
   const [showExcelUpload, setShowExcelUpload] = useState(false);
+  const [sheetNote, setSheetNote] = useState<string | null>(null);
 
   // Override modal state
   const [overrideTarget, setOverrideTarget] = useState<{ sapId: string; name: string } | null>(null);
@@ -60,6 +66,47 @@ export const AttendanceView: React.FC = () => {
     setOverrideReason('');
   };
 
+  const saveShortlist = async (shortlist: Shortlist, sheet: SavedSheet) => {
+    setShowExcelUpload(false);
+    if (!selectedRound) return;
+    setSheetNote(null);
+    const roster = uploadShortlistForRound(selectedRound.id, shortlist.rows);
+    // Download the list with everyone's attendance link, ready to send out.
+    afterPaint(() => {
+      try {
+        download(addAttendance(sheet.file, roster, false), `${baseName(sheet.fileName)} - Attendance Links.xlsx`);
+      } catch (error) {
+        console.error(error);
+        exportAnnotatedAttendanceExcel(selectedRound.companyName, selectedRound.name, roster, 'xlsx');
+        setSheetNote('The links could not be added to this sheet, so a separate list was downloaded.');
+      }
+    });
+    try {
+      await saveSheet(selectedRound.id, sheet);
+    } catch (error) {
+      setSheetNote(`The candidates are saved, but the original sheet was not: ${errorText(error)}. Upload it again, or reports will use the portal's own layout.`);
+    }
+  };
+
+  const downloadReport = async (format: 'xlsx' | 'csv') => {
+    if (!selectedRound) return;
+    setSheetNote('Preparing the report…');
+    try {
+      const sheet = await fetchSheet(selectedRound.id);
+      if (sheet) {
+        const report = addAttendance(sheet.file, currentRoundStudents, true);
+        download(format === 'csv' ? toCsv(report) : report, `${baseName(sheet.fileName)} - Attendance.${format}`);
+        setSheetNote(null);
+      } else {
+        exportAnnotatedAttendanceExcel(selectedRound.companyName, selectedRound.name, currentRoundStudents, format);
+        setSheetNote("This report uses the portal's own layout, because the company's sheet was not kept for this round. Upload the shortlist again to get attendance in that sheet. Attendance and links are kept.");
+      }
+    } catch (error) {
+      console.error(error);
+      setSheetNote(`The report could not be made. ${errorText(error)}.`);
+    }
+  };
+
   const handleDeleteRound = () => {
     if (!selectedRound) return;
     if (window.confirm(`Delete ${selectedRound.companyName}, ${selectedRound.name}? Its attendance is permanently deleted, and SPRs get their turn back if it has not happened yet.`)) {
@@ -73,7 +120,7 @@ export const AttendanceView: React.FC = () => {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-2">
           {selectedRound && (
-            <button onClick={() => { setSelectedRoundId(null); setSearchTerm(''); }} className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 cursor-pointer">
+            <button onClick={() => { setSelectedRoundId(null); setSearchTerm(''); setSheetNote(null); }} className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 cursor-pointer">
               <ArrowLeft className="w-4 h-4" /> All rounds
             </button>
           )}
@@ -159,7 +206,7 @@ export const AttendanceView: React.FC = () => {
           {selectedRound && (
             <div className="flex items-center space-x-3">
               <button
-                onClick={() => afterPaint(() => exportAnnotatedAttendanceExcel(selectedRound.companyName, selectedRound.name, currentRoundStudents, 'xlsx'))}
+                onClick={() => void downloadReport('xlsx')}
                 className="inline-flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold px-3 py-2.5 rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer"
               >
                 <FileSpreadsheet className="w-4 h-4 text-white" />
@@ -167,7 +214,7 @@ export const AttendanceView: React.FC = () => {
               </button>
 
               <button
-                onClick={() => afterPaint(() => exportAnnotatedAttendanceExcel(selectedRound.companyName, selectedRound.name, currentRoundStudents, 'csv'))}
+                onClick={() => void downloadReport('csv')}
                 className="inline-flex items-center space-x-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold px-3.5 py-2.5 rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer"
               >
                 <FileSpreadsheet className="w-4 h-4 text-amber-400" />
@@ -176,6 +223,8 @@ export const AttendanceView: React.FC = () => {
             </div>
           )}
         </div>
+
+        {sheetNote && <p role="status" className="text-xs font-bold text-slate-700">{sheetNote}</p>}
 
         {/* Live Attendance Student List */}
         <div className="overflow-x-auto">
@@ -257,14 +306,7 @@ export const AttendanceView: React.FC = () => {
       <ExcelUploadModal
         isOpen={showExcelUpload}
         onClose={() => setShowExcelUpload(false)}
-        onShortlistValidated={(validStudents: Student[]) => {
-          if (selectedRound) {
-            // Download the list with everyone's attendance link, ready to send out.
-            const roster = uploadShortlistForRound(selectedRound.id, validStudents);
-            afterPaint(() => exportAnnotatedAttendanceExcel(selectedRound.companyName, selectedRound.name, roster, 'xlsx'));
-          }
-          setShowExcelUpload(false);
-        }}
+        onSave={(shortlist, sheet) => void saveShortlist(shortlist, sheet)}
       />
 
     </div>

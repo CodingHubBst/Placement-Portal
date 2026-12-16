@@ -35,3 +35,23 @@ export interface SignedInUser {
 }
 
 export const fetchUser = async (): Promise<SignedInUser | null> => (await (await request('/api/auth')).json()).user;
+
+const toBase64 = (bytes: Uint8Array) => {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(text);
+};
+
+export interface SavedSheet {
+  fileName: string;
+  file: Uint8Array;
+}
+
+export const saveSheet = (roundId: string, { fileName, file }: SavedSheet) =>
+  post('/api/sheet', { roundId, fileName, data: toBase64(file) });
+
+/** The company's original file, or null for a round uploaded before these were kept. */
+export async function fetchSheet(roundId: string): Promise<SavedSheet | null> {
+  const { sheet } = await (await request(`/api/sheet?${new URLSearchParams({ roundId })}`)).json();
+  return sheet && { fileName: sheet.fileName, file: Uint8Array.from(atob(sheet.data), (c) => c.charCodeAt(0)) };
+}

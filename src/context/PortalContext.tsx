@@ -17,6 +17,7 @@ import {
   diff, fetchState, sendOperations,
   type Operation, type PortalData, type PortalSnapshot,
 } from '../lib/sync';
+import { matchStudents, personFinder, type ShortlistRow } from '../utils/shortlist';
 import { emptiestVenue, joinVenues, spreadDuties, venuesOf } from '../utils/venues';
 import { RejectedError, type SignedInUser } from '../lib/api';
 
@@ -76,7 +77,7 @@ interface PortalContextType {
   removeNetwork: (roundId: string, network: string) => void;
   setLocationCheck: (roundId: string, changes: { geoFenceEnabled?: boolean; geoRadius?: number }) => void;
   /** Returns the round's new roster, including each candidate's attendance link secret. */
-  uploadShortlistForRound: (roundId: string, shortlistedStudents: Student[]) => RoundStudent[];
+  uploadShortlistForRound: (roundId: string, rows: ShortlistRow[]) => RoundStudent[];
   markAttendance: (roundId: string, sapId: string, method?: string, candidateName?: string) => { success: boolean; message: string };
   manualAttendanceOverride: (roundId: string, sapId: string, status: 'PRESENT' | 'ABSENT', reason: string) => void;
   /** Puts the next SPR of the rotation on duty, picked at random. False if nobody is free. */
@@ -88,7 +89,6 @@ interface PortalContextType {
   addSprs: (people: { name: string; sapId: string }[]) => void;
   updateSpr: (id: string, changes: { name: string; sapId: string }) => void;
   deleteSpr: (id: string) => void;
-  resolveUnknownSapIds: (newStudents: Student[]) => void;
   regenerateQR: (roundId: string) => void;
 }
 
@@ -463,28 +463,31 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     addAuditLog('LOCATION_CHECK', `Changed the location check for round ${roundId}: ${JSON.stringify(changes)}.`);
   };
 
-  const uploadShortlistForRound = (roundId: string, shortlistedStudents: Student[]) => {
+  const uploadShortlistForRound = (roundId: string, rows: ShortlistRow[]) => {
     const targetRound = rounds.find((r) => r.id === roundId);
     const companyName = targetRound?.companyName || 'Company';
+    const { listed, added, repaired } = matchStudents(rows, students);
+    setStudents((prev) => [...added, ...prev.map((s) => repaired.get(s.id) ?? s)]);
 
-    const listed = new Map(roundStudents.filter((rs) => rs.roundId === roundId).map((rs) => [rs.sapId, rs]));
-    const newRoundStudents: RoundStudent[] = shortlistedStudents.map((st, i) => {
-      // Uploading a list again keeps attendance already taken and links already sent.
-      const existing = listed.get(st.sapId);
+    // Uploading a list again keeps attendance already taken and links already sent.
+    const findListed = personFinder(roundStudents.filter((rs) => rs.roundId === roundId), (rs) => rs.studentName);
+    const newRoundStudents: RoundStudent[] = listed.map(({ row, student }, i) => {
+      const existing = findListed(row);
       return {
-      roundId,
-      studentId: st.id,
-      sapId: st.sapId,
-      studentName: st.name,
-      email: st.email,
-      phone: st.phone,
-      branch: st.branch,
-      shortlistStatus: 'SHORTLISTED',
-      attendanceStatus: existing?.attendanceStatus ?? 'PENDING',
-      attendanceTime: existing?.attendanceTime,
-      markedBy: existing?.markedBy,
-      scanToken: existing?.scanToken ?? crypto.randomUUID(),
-      panelNumber: `Panel ${(i % 4) + 1} (Room ${(i % 4) + 101})`,
+        roundId,
+        studentId: student.id,
+        sapId: student.sapId,
+        studentName: student.name,
+        email: student.email,
+        phone: student.phone,
+        branch: student.branch,
+        shortlistStatus: 'SHORTLISTED',
+        attendanceStatus: existing?.attendanceStatus ?? 'PENDING',
+        attendanceTime: existing?.attendanceTime,
+        markedBy: existing?.markedBy,
+        scanToken: existing?.scanToken ?? crypto.randomUUID(),
+        blockedNetwork: existing?.blockedNetwork,
+        panelNumber: `Panel ${(i % 4) + 1} (Room ${(i % 4) + 101})`,
       };
     });
 
@@ -507,7 +510,7 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
 
     addAuditLog(
       'UPLOAD_SHORTLIST',
-      `Uploaded shortlist of ${shortlistedStudents.length} candidates for round ${companyName} ${targetRound?.name || roundId}.`
+      `Uploaded shortlist of ${newRoundStudents.length} candidates for round ${companyName} ${targetRound?.name || roundId}.`
     );
     return newRoundStudents;
   };
@@ -688,11 +691,6 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
     addAuditLog('DELETE_SPR', `Removed SPR ${sprs.find((s) => s.id === id)?.name ?? id}.`);
   };
 
-  const resolveUnknownSapIds = (newStudents: Student[]) => {
-    setStudents((prev) => [...newStudents, ...prev]);
-    addAuditLog('RESOLVE_UNKNOWN_SAP_IDS', `Imported ${newStudents.length} new student records into master database.`);
-  };
-
   const regenerateQR = (roundId: string) => {
     const round = rounds.find((r) => r.id === roundId);
     if (!round) return;
@@ -742,7 +740,6 @@ const LoadedPortalProvider: React.FC<PortalProviderProps & { initial: PortalSnap
         addSprs,
         updateSpr,
         deleteSpr,
-        resolveUnknownSapIds,
         regenerateQR,
       }}
     >

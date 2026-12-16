@@ -12,8 +12,10 @@ import { GET, POST } from '../api/state.js';
 import { inviteOfficer } from '../server/auth.js';
 import { db } from '../server/db.js';
 import { diff, type PortalData } from '../src/lib/sync.js';
-import type { Round, SPR, SPRCycle, SPRDutyAssignment } from '../src/types/index.js';
+import type { Round, SPR, SPRCycle, SPRDutyAssignment, Student } from '../src/types/index.js';
 import { pickSprs, releaseDuties } from '../src/utils/sprAllocationEngine.js';
+import * as sheetApi from '../api/sheet.js';
+import { matchStudents, personFinder, readShortlist, type ShortlistRow } from '../src/utils/shortlist.js';
 import { cleanVenues, emptiestVenue, spreadDuties } from '../src/utils/venues.js';
 
 const host = new URL(process.env.POSTGRES_URL ?? 'postgres://unset').hostname;
@@ -367,6 +369,58 @@ test('SPR rotation: nobody repeats until everyone has had a duty', () => {
   const duty = { id: 'd', sprId: one.picked[0].id, cycleId: 1 } as SPRDutyAssignment;
   const back = releaseDuties(one.sprs, [duty], [], one.cycle);
   assert.ok(back.every((s) => s.totalDuties === 0 && !s.usedInCurrentCycle));
+});
+
+test('the original sheet is kept for officers only, and goes with its round', async () => {
+  const id = `sheet-round-${stamp}`;
+  const base = (await load()).data.rounds[0];
+  const save = (body: object, cookie = officer) => call(sheetApi, '/api/sheet', cookie, body);
+  const read = async () => ((await (await call(sheetApi, `/api/sheet?roundId=${id}`, officer)).json()) as { sheet: object | null }).sheet;
+  const data = Buffer.from(Array.from({ length: 5000 }, (_, i) => i % 256)).toString('base64');
+  const sheet = { roundId: id, fileName: 'a.xlsx', data };
+  assert.equal((await save(sheet)).status, 400); // no such round
+  await post([{ type: 'changes', tables: { rounds: { insert: [{ ...base, id }] } } }]);
+  assert.equal(await read(), null);
+  assert.equal((await save(sheet)).status, 200);
+  assert.deepEqual(await read(), { fileName: 'a.xlsx', data });
+  assert.equal((await save({ ...sheet, fileName: 'b.xlsx' })).status, 200);
+  assert.deepEqual(await read(), { fileName: 'b.xlsx', data });
+  for (const bad of [{ data: '' }, { data: 'not base64!' }, { data: 'A'.repeat(4_000_004) }, { fileName: 1 }]) assert.equal((await save({ ...sheet, ...bad })).status, 400);
+  for (const cookie of [student, spr]) {
+    assert.equal((await save(sheet, cookie)).status, 403);
+    assert.equal((await call(sheetApi, `/api/sheet?roundId=${id}`, cookie)).status, 403);
+  }
+  await post([{ type: 'changes', tables: { rounds: { delete: [[id]] } } }]);
+  assert.equal(await read(), null);
+});
+
+test('shortlists: columns are read by meaning, and nobody is merged with someone else', () => {
+  const csv = (...lines: string[]) => readShortlist(new TextEncoder().encode(lines.join('\n')));
+  const pick = (...lines: string[]) => {
+    const { sap, id, name, email } = csv(...lines)!.rows[0];
+    return [sap, id, name, email];
+  };
+  assert.deepEqual(pick('S No.,Application No,Student Name,Gender,Email,Attendance ,Allocated Lab,Block ', '1,HCL1,Asha Rao,F,a@x.in,,10001,10'), ['', 'HCL1', 'Asha Rao', 'a@x.in']);
+  assert.deepEqual(pick('Drive list', '', 'Sr. No,Candidate ID,Full Name,Father Name,E-mail ID', '1,77,Asha Rao,R Rao,a@x.in'), ['', '77', 'Asha Rao', 'a@x.in']);
+  assert.deepEqual(pick('SAP ID,Name,Email', '500120001,Asha Rao,a@x.in'), ['500120001', '', 'Asha Rao', 'a@x.in']);
+  assert.deepEqual(pick('Company Name,First Name,Last Name,Mobile No', 'X,Asha,Rao,9'), ['', '', 'Asha Rao', '']);
+  assert.equal(csv('%PDF-1.4 broken'), null);
+  assert.equal(csv('S No,Name', '1,A', ',', '3,C')!.rows[1].row, 4);
+
+  // Serial numbers and names saved by mistake before: matched by email only, then repaired.
+  const old = [['1', '53596481', 'b@x.in'], ['2', '53597093', 'c@x.in']].map(([sapId, name, email]) => ({ id: `st${sapId}`, sapId, name, email }) as Student);
+  const row = (n: number, rest: Partial<ShortlistRow>) => ({ row: n, sap: '', id: '', name: '', email: '', phone: '', branch: '', ...rest });
+  const { listed, added, repaired } = matchStudents([
+    row(2, { id: '1', name: 'New Person', email: 'a@x.in' }),
+    row(3, { id: 'H2', name: 'Same Name', email: 'b@x.in' }),
+    row(4, { id: 'H3', name: 'Same Name', email: 'd@x.in' }),
+    row(5, { id: 'H3', name: 'Other', email: 'e@x.in' }),
+    row(6, { id: 'H2', name: 'Same Name', email: 'B@x.in' }),
+  ], old);
+  assert.deepEqual(listed.map((l) => [l.student.sapId, l.student.name]), [['1', 'New Person'], ['H2', 'Same Name'], ['H3', 'Same Name'], ['e@x.in', 'Other']]);
+  assert.equal(added.length, 3);
+  assert.deepEqual([...repaired.keys()], ['st1']);
+  assert.equal(personFinder(old, (s) => s.name)(row(1, { id: '2', email: 'z@x.in' })), undefined);
 });
 
 test('SPRs are shared evenly between venues, moving as few as possible', () => {

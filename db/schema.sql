@@ -236,3 +236,11 @@ update rounds set venue_locations = jsonb_build_object(venue, jsonb_build_object
 alter table rounds add column if not exists allowed_networks jsonb;
 -- Where a scan was refused from, so the officer or SPR at the venue can allow that connection.
 alter table round_students add column if not exists blocked_network text;
+-- The company's original shortlist file, so attendance can be written into that same sheet.
+create table if not exists round_sheets (
+  round_id text primary key references rounds (id) on delete cascade,
+  file_name text not null,
+  data bytea not null,
+  saved_at timestamptz not null default now()
+);
+alter table round_sheets enable row level security;

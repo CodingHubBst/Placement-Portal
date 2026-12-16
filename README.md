@@ -39,6 +39,12 @@ Off until an officer or the SPR on duty sets the location of every venue of the 
 After that, a scan only counts within the chosen distance of one of them (150 m by default, plus up to 100 m for GPS error). The phone reports its
 own position, so this deters sharing the QR code but cannot stop someone who fakes their GPS.
 
+## Shortlists
+
+The company's file is kept as uploaded (`round_sheets`). Attendance links, and later attendance, are written into that
+same sheet (`src/utils/attendanceSheet.ts`), so its columns and formatting stay. Old `.xls` files lose their formatting,
+because they are converted first. People are matched by SAP ID or email, never by serial number.
+
 ## Wi-Fi check
 
 Off until an officer or the SPR on duty turns it on from a device connected to the venue's Wi-Fi. Browsers cannot
