@@ -19,10 +19,10 @@ export const RoundQRControlModal: React.FC<RoundQRControlModalProps> = ({ round,
   if (!round) return null;
   const venues = venuesOf(round);
 
-  const download = async (venue: string) => {
+  const download = async () => {
     setError(null);
     try {
-      if (qrRef.current) await downloadQrPoster(qrRef.current, round, venue);
+      if (qrRef.current) await downloadQrPoster(qrRef.current, round);
     } catch (e) {
       setError(`${(e as Error).message}. Try again.`);
     }
@@ -48,17 +48,13 @@ export const RoundQRControlModal: React.FC<RoundQRControlModalProps> = ({ round,
         </div>
 
         <p className="text-xs text-slate-600">
-          The download is a page to print, with the drive and venue above the code.
-          {venues.length > 1 && ' The code is the same at every venue; each page shows its own venue name.'}
+          {venues.length > 1 ? 'Print this one page for every venue. The same code works at all of them.' : 'The download is a page to print.'}
         </p>
 
         <div className="space-y-2">
-          {venues.map((venue) => (
-            <button key={venue} onClick={() => void download(venue)} className="w-full inline-flex items-center justify-center gap-2 bg-[#0B132B] hover:bg-slate-800 text-white text-sm font-bold py-2.5 px-3 rounded-xl cursor-pointer">
-              <Download className="w-4 h-4 text-amber-400 shrink-0" />
-              <span className="truncate">{venues.length > 1 ? `Download QR for ${venue}` : 'Download QR'}</span>
-            </button>
-          ))}
+          <button onClick={() => void download()} className="w-full inline-flex items-center justify-center gap-2 bg-[#0B132B] hover:bg-slate-800 text-white text-sm font-bold py-2.5 px-3 rounded-xl cursor-pointer">
+            <Download className="w-4 h-4 text-amber-400" /> Download QR
+          </button>
           <button onClick={regenerate} className="w-full inline-flex items-center justify-center gap-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-900 text-sm font-bold py-2.5 rounded-xl cursor-pointer">
             <RefreshCw className="w-4 h-4" /> Make a new QR code
           </button>

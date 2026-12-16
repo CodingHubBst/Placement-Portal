@@ -1,4 +1,5 @@
 import type { Round } from '../types';
+import { venuesOf } from './venues';
 
 // A4 at 150 dpi.
 const WIDTH = 1240;
@@ -25,8 +26,8 @@ const loadSvg = (svg: SVGSVGElement) =>
     image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
   });
 
-/** A printable page with the drive and venue above the QR code. */
-export async function drawQrPoster(svg: SVGSVGElement, round: Round, venue: string): Promise<HTMLCanvasElement> {
+/** One printable page for the whole round, with the drive and all its venues above the QR code. */
+export async function drawQrPoster(svg: SVGSVGElement, round: Round): Promise<HTMLCanvasElement> {
   const qr = await loadSvg(svg);
   const canvas = document.createElement('canvas');
   canvas.width = WIDTH;
@@ -46,6 +47,24 @@ export async function drawQrPoster(svg: SVGSVGElement, round: Round, venue: stri
     ctx.fillText(value, WIDTH / 2, y);
   };
 
+  /** Fits every venue into `height`: one is large, many share smaller lines. A venue is never split over two lines. */
+  const venueLines = (venues: string[], middle: number, height: number) => {
+    const separator = '  •  ';
+    let size = 72;
+    let lines: string[];
+    do {
+      ctx.font = `800 ${size}px ${FONT}`;
+      lines = [];
+      for (const venue of venues) {
+        const longer = lines.length > 0 ? `${lines[lines.length - 1]}${separator}${venue}` : venue;
+        if (lines.length > 0 && ctx.measureText(longer).width <= WIDTH - 160) lines[lines.length - 1] = longer;
+        else lines.push(venue);
+      }
+      size -= 2;
+    } while (lines.length * size * 1.25 > height && size > 14);
+    lines.forEach((line, i) => text(line, middle + (i - (lines.length - 1) / 2) * size * 1.25, size, 800));
+  };
+
   ctx.fillStyle = NAVY;
   ctx.fillRect(0, 0, WIDTH, 28);
   ctx.fillRect(0, HEIGHT - 28, WIDTH, 28);
@@ -59,7 +78,7 @@ export async function drawQrPoster(svg: SVGSVGElement, round: Round, venue: stri
 
   text(round.companyName, 265, 100, 800);
   text(round.name.replaceAll('_', ' '), 360, 52, 700, DARK_AMBER);
-  text(venue, 455, 72, 800);
+  venueLines(venuesOf(round), 455, 110);
   text(`${longDate(round.date)}, ${round.startTime} to ${round.endTime}`, 535, 36, 400, GREY);
 
   ctx.strokeStyle = '#CBD5E1';
@@ -74,13 +93,13 @@ export async function drawQrPoster(svg: SVGSVGElement, round: Round, venue: stri
   return canvas;
 }
 
-export async function downloadQrPoster(svg: SVGSVGElement, round: Round, venue: string) {
-  const canvas = await drawQrPoster(svg, round, venue);
+export async function downloadQrPoster(svg: SVGSVGElement, round: Round) {
+  const canvas = await drawQrPoster(svg, round);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('Could not create the image');
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
-  link.download = `QR ${round.companyName} ${round.name} ${venue}.png`.replace(/[\\/:*?"<>|]/g, '-');
+  link.download = `QR ${round.companyName} ${round.name}.png`.replace(/[\\/:*?"<>|]/g, '-');
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
