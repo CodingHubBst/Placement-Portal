@@ -36,18 +36,19 @@ export const RoundQRControlModal: React.FC<RoundQRControlModalProps> = ({ round,
     <div className="fixed inset-0 bg-slate-950/60 flex items-center justify-center p-4 z-50">
       <div className="bg-white rounded-3xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-5">
         <div className="flex items-start justify-between gap-3">
-          <h3 className="text-lg font-extrabold text-slate-900">{round.companyName}, {round.name}</h3>
+          <h3 className="text-lg font-extrabold text-slate-900">Venue QR code</h3>
           <button aria-label="Close" onClick={onClose} className="text-slate-500 hover:text-slate-700 font-bold text-sm cursor-pointer">✕</button>
         </div>
 
-        <div className="max-w-64 mx-auto rounded-2xl border border-slate-200 overflow-hidden text-center text-sm font-extrabold">
-          <div className="bg-[#0B132B] text-white py-1.5">▲ TOP</div>
+        <div className="max-w-72 mx-auto rounded-2xl border border-slate-200 p-4 text-center">
+          <div className="text-xl font-extrabold text-slate-900">{round.companyName}</div>
+          <div className="text-sm font-bold text-amber-700">{round.name.replaceAll('_', ' ')}</div>
+          {venues.map((venue) => <div key={venue} className="text-sm font-extrabold text-slate-900">{venue}</div>)}
           <QRCodeSVG ref={qrRef} id="round-qr-svg" value={round.qrToken} size={256} level="H" marginSize={4} className="w-full h-auto" />
-          <div className="bg-amber-500 text-slate-950 py-1.5">▼ BOTTOM</div>
         </div>
 
         <p className="text-xs text-slate-600">
-          The download is a page to print, with the top and bottom marked.
+          The download is a page to print, with the drive and venue above the code.
           {venues.length > 1 && ' The code is the same at every venue; each page shows its own venue name.'}
         </p>
 
